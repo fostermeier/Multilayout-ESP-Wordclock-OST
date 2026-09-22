@@ -46,6 +46,7 @@
     X(Ger16x8, 25, _de16x8, "de-16-8")                                         \
     X(Ger16x18, 26, _de16x18, "de-16-18")                                      \
     X(Ger22x11Weather, 27, _de22x11Weather, "de-22-11-weather")                \
+    X(Ger12x12Ost, 36, _de12x12Ost, "de-12-12-ost")                             \
     /* HU (Hungarian) */                                                       \
     X(Hu10x10, 28, _hu10x10, "hu-10-10")                                       \
     /* IT (Italian) */                                                         \
