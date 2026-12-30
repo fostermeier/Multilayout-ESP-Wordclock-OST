@@ -19,7 +19,6 @@
  *  9  | I Z E H N U E L F P Y I
  *  X  | T A B E N D B I N E U N
  *  1  | Z W O E L F E X M U H R
- 
  */
 
 class De12x12Ost_t : public ClockType {
@@ -67,8 +66,6 @@ public:
         case FrontWord::dreiviertel:
             setFrontMatrixWord(2, 1, 11);
             break;
-
-// todo: anpassen
 
         case FrontWord::min_5:
             setFrontMatrixWord(0, 0, 4);
