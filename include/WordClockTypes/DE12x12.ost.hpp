@@ -71,75 +71,75 @@ public:
 // todo: anpassen
 
         case FrontWord::min_5:
-            setFrontMatrixWord(0, 0, 3);
+            setFrontMatrixWord(0, 0, 4);
             break;
 
         case FrontWord::min_10:
-            setFrontMatrixWord(1, 7, 10);
+            setFrontMatrixWord(1, 8, 11);
             break;
 
         case FrontWord::min_20:
-            setFrontMatrixWord(1, 0, 6);
+            setFrontMatrixWord(1, 1, 7);
             break;
 
         case FrontWord::halb:
-            setFrontMatrixWord(4, 7, 10);
+            setFrontMatrixWord(4, 8, 11);
             break;
 
         case FrontWord::eins:
-            setFrontMatrixWord(5, 5, 8);
+            setFrontMatrixWord(5, 6, 9);
             break;
 
         case FrontWord::uhr:
-            setFrontMatrixWord(9, 1, 3);
+            setFrontMatrixWord(11, 0, 2);
             break;
 
         case FrontWord::hour_1:
-            setFrontMatrixWord(5, 6, 8);
+            setFrontMatrixWord(5, 7, 9);
             break;
 
         case FrontWord::hour_2:
-            setFrontMatrixWord(5, 7, 10);
+            setFrontMatrixWord(5, 2, 5);
             break;
 
         case FrontWord::hour_3:
-            setFrontMatrixWord(6, 6, 9);
+            setFrontMatrixWord(5, 8, 11);
             break;
 
         case FrontWord::hour_4:
-            setFrontMatrixWord(7, 0, 3);
+            setFrontMatrixWord(7, 6, 9);
             break;
 
         case FrontWord::hour_5:
-            setFrontMatrixWord(6, 0, 3);
+            setFrontMatrixWord(6, 4, 8);
             break;
 
         case FrontWord::hour_6:
-            setFrontMatrixWord(9, 5, 9);
+            setFrontMatrixWord(8, 6, 10);
             break;
 
         case FrontWord::hour_7:
-            setFrontMatrixWord(5, 0, 5);
+            setFrontMatrixWord(8, 0, 5);
             break;
 
         case FrontWord::hour_8:
-            setFrontMatrixWord(8, 6, 9);
+            setFrontMatrixWord(6, 0, 3);
             break;
 
         case FrontWord::hour_9:
-            setFrontMatrixWord(7, 4, 7);
+            setFrontMatrixWord(10, 0, 3);
             break;
 
         case FrontWord::hour_10:
-            setFrontMatrixWord(8, 2, 5);
+            setFrontMatrixWord(9, 7, 10);
             break;
 
         case FrontWord::hour_11:
-            setFrontMatrixWord(7, 8, 10);
+            setFrontMatrixWord(9, 3, 5);
             break;
 
         case FrontWord::hour_12:
-            setFrontMatrixWord(4, 1, 5);
+            setFrontMatrixWord(11, 6, 11);
             break;
 
         default:
