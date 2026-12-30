@@ -5,9 +5,9 @@ module.exports = function(grunt) {
 	grunt.initConfig({
 
 		settings: {
-			tempDirectory: ".pio/build/webpage",
+			tempDirectory: process.env.PIO_WEBPAGE_TEMP || ".pio/build/webpage",
 			srcDirectory: "webpage",
-			target: "include/WebPageContent.gen.inc"
+			target: process.env.PIO_WEBPAGE_TARGET || "include/WebPageContent.gen.inc"
 		},
 
 		clean: {
@@ -171,11 +171,6 @@ module.exports = function(grunt) {
 					dest: "<%= settings.tempDirectory %>"
 				}, {
 					expand: true,
-					cwd: "node_modules/@jaames/iro/dist/",
-					src: ["iro.min.js"],
-					dest: "<%= settings.tempDirectory %>"
-				}, {
-					expand: true,
 					cwd: "node_modules/i18next",
 					src: ["i18next.min.js"],
 					dest: "<%= settings.tempDirectory %>"
@@ -183,14 +178,6 @@ module.exports = function(grunt) {
 					expand: true,
 					cwd: "node_modules/i18next-browser-languagedetector",
 					src: ["i18nextBrowserLanguageDetector.min.js"],
-					dest: "<%= settings.tempDirectory %>"
-				}]
-			},
-			minified_css_files: {
-				files: [{
-					expand: true,
-					cwd: "node_modules/purecss/build",
-					src: ["*-min.css"],
 					dest: "<%= settings.tempDirectory %>"
 				}]
 			},
@@ -242,7 +229,6 @@ module.exports = function(grunt) {
 	});
 
 	// Linters
-	grunt.loadNpmTasks("grunt-stylelint");
 	grunt.loadNpmTasks("grunt-eslint");
 	grunt.loadNpmTasks("grunt-htmllint");
 	grunt.loadNpmTasks("grunt-contrib-htmlmin");
@@ -255,13 +241,31 @@ module.exports = function(grunt) {
 	grunt.loadNpmTasks("grunt-replace");
 	grunt.loadNpmTasks("grunt-contrib-compress");
 
+	grunt.registerMultiTask("stylelint", function() {
+		const done = this.async();
+		const files = this.filesSrc;
+		require("stylelint").lint({ files, formatter: "string" }).then((result) => {
+			if (result.report) {
+				grunt.log.writeln(result.report);
+			}
+			if (result.errored) {
+				done(false);
+				return;
+			}
+			grunt.log.ok(files.length + " file(s) lint free.");
+			done();
+		}, (error) => {
+			grunt.log.error(error.message);
+			done(false);
+		});
+	});
+
 	grunt.registerTask("lint", ["eslint", "stylelint", "htmllint"]);
 
 	grunt.registerTask("build", [
 		"lint",
 		"clean:temp",
 		"cssmin",
-		"copy:minified_css_files",
 		"terser",
 		"copy:minified_js_files",
 		"copy:index",

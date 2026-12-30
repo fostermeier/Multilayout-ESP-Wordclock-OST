@@ -24,6 +24,8 @@
 #include <WiFiClient.h>
 #include <WiFiUdp.h>
 
+#include "Modes/ModeTable.h"
+#include "TelnetLog.h"
 #include "WordClockState.h"
 
 #include "ClockType.gen.h"
@@ -60,12 +62,15 @@ RTC_Type RTC;
 #include "Led.h"
 #include "Mqtt.h"
 #include "Network.h"
-#include "TransitionTypes/Transition.h"
+#include "PortalSettings.h"
+#include "Render/ColorStage.h"
+#include "Render/RenderPipeline.h"
 #include "WifiHelper.h"
 
-Transition *transition;
 SecondsFrame *secondsFrame;
 Led led;
+ColorStage colorStage;
+RenderPipeline renderPipeline;
 ClockWork clockWork;
 Mqtt mqtt(clockWork);
 Network network;
@@ -74,6 +79,13 @@ void setDefaultHardwarePins();
 bool hardwarePinsAreValid();
 void ensureI2CPins();
 void ensureTimezone();
+void ensureTransitionType();
+void ensureFireSettings();
+void ensureEffectSpeed();
+void ensureMinuteVariant();
+void ensureWhiteType();
+void ensureMinuteLedCount();
+void ensureWeatherData();
 
 LedStripInterface *activeLedStrip = nullptr;
 
@@ -83,8 +95,11 @@ void deleteActiveLedStrip() {
 }
 
 #include "ClockWork.hpp"
+#include "Render/ColorStage.hpp"
 #include "Symbols.h"
-#include "TransitionTypes/Transition.hpp"
+#include "Transitions/Transition.hpp"
+
+#include "Render/RenderPipeline.hpp"
 
 namespace {
 constexpr uint16_t EEPROM_SIZE = 512;
@@ -135,7 +150,7 @@ void time_is_set() {
             origin = "SNTP";
         }
     }
-    Serial.printf("Set new time: %02d:%02d:%02d (%s)\n", tm.tm_hour, tm.tm_min,
+    logger.printf("Set new time: %02d:%02d:%02d (%s)\n", tm.tm_hour, tm.tm_min,
                   tm.tm_sec, origin.c_str());
 
     // Calc second frame for seconds variants that use a frame
@@ -271,7 +286,7 @@ void ensureHardwarePins() {
         return;
     }
 
-    Serial.println("Invalid hardware pins in EEPROM, restoring defaults");
+    logger.println("Invalid hardware pins in EEPROM, restoring defaults");
     setDefaultHardwarePins();
     eeprom::write();
 }
@@ -283,8 +298,183 @@ void ensureI2CPins() {
         return;
     }
 
-    Serial.println("Invalid I2C pins in EEPROM, restoring defaults");
+    logger.println("Invalid I2C pins in EEPROM, restoring defaults");
     i2cBus::setDefaultPins(G.i2cSdaPin, G.i2cSclPin);
+}
+
+//------------------------------------------------------------------------------
+
+void ensureTransitionType() {
+    if (isValidTransitionType(G.transitionType)) {
+        return;
+    }
+
+    logger.printf(
+        "Invalid transition type %u in EEPROM, disabling transition\n",
+        G.transitionType);
+    G.transitionType = NO_TRANSITION;
+}
+
+//------------------------------------------------------------------------------
+
+void ensureEffectSpeed() {
+    if (effectSpeedIsValid(G.effectSpeed)) {
+        return;
+    }
+
+    logger.printf("Invalid effect speed %u in EEPROM, restoring default\n",
+                  G.effectSpeed);
+    G.effectSpeed = EFFECT_SPEED_DEFAULT;
+}
+
+//------------------------------------------------------------------------------
+
+void ensureFireSettings() {
+    if (fireSettingsAreValid(G.fireCooling, G.fireSparking)) {
+        return;
+    }
+
+    logger.println("Invalid fire settings in EEPROM, restoring defaults");
+    G.fireCooling = FIRE_COOLING_DEFAULT;
+    G.fireSparking = FIRE_SPARKING_DEFAULT;
+}
+
+//------------------------------------------------------------------------------
+
+MinuteVariant defaultMinuteVariant() {
+#if defined(MINUTE_LED7x)
+    return MinuteVariant::LED7x;
+#elif defined(MINUTE_LED4x)
+    return MinuteVariant::LED4x;
+#else
+    return MinuteVariant::Off;
+#endif
+}
+
+//------------------------------------------------------------------------------
+
+ItIsVariant defaultItIsVariant() {
+#if defined(IT_IS_Off)
+    return ItIsVariant::Off;
+#elif defined(IT_IS_Permanent)
+    return ItIsVariant::Permanent;
+#elif defined(IT_IS_Quarterly)
+    return ItIsVariant::Quarterly;
+#elif defined(IT_IS_HalfHourly)
+    return ItIsVariant::HalfHourly;
+#elif defined(IT_IS_Hourly)
+    return ItIsVariant::Hourly;
+#else
+    return ItIsVariant::Permanent;
+#endif
+}
+
+//------------------------------------------------------------------------------
+
+void ensureMinuteVariant() {
+    if (minuteVariantIsValid(static_cast<uint32_t>(G.minuteVariant))) {
+        return;
+    }
+
+    logger.printf("Invalid minute variant %u in EEPROM, restoring default\n",
+                  static_cast<unsigned>(G.minuteVariant));
+    G.minuteVariant = defaultMinuteVariant();
+}
+
+//------------------------------------------------------------------------------
+
+void ensureSecondVariant() {
+    if (secondVariantIsValid(static_cast<uint32_t>(G.secondVariant))) {
+        return;
+    }
+
+    logger.printf("Invalid second variant %u in EEPROM, disabling seconds\n",
+                  static_cast<unsigned>(G.secondVariant));
+    G.secondVariant = SecondVariant::Off;
+}
+
+//------------------------------------------------------------------------------
+
+void ensureItIsVariant() {
+    if (itIsVariantIsValid(static_cast<uint32_t>(G.itIsVariant))) {
+        return;
+    }
+
+    logger.printf("Invalid it-is variant %u in EEPROM, restoring default\n",
+                  static_cast<unsigned>(G.itIsVariant));
+    G.itIsVariant = defaultItIsVariant();
+}
+
+//------------------------------------------------------------------------------
+
+void ensureColorType() {
+    if (colorTypeIsValid(G.Colortype)) {
+        return;
+    }
+
+    logger.printf("Invalid color type %u in EEPROM, restoring default\n",
+                  G.Colortype);
+    G.Colortype = DEFAULT_LEDTYPE;
+}
+
+//------------------------------------------------------------------------------
+
+void ensureBuildType() {
+    if (buildTypeIsValid(static_cast<uint32_t>(G.buildTypeDef))) {
+        return;
+    }
+
+    logger.printf("Invalid build type %u in EEPROM, restoring default\n",
+                  static_cast<unsigned>(G.buildTypeDef));
+    G.buildTypeDef = DEFAULT_BUILDTYPE;
+}
+
+//------------------------------------------------------------------------------
+
+void ensureWhiteType() {
+    if (whiteTypeIsValid(static_cast<uint32_t>(G.wType))) {
+        return;
+    }
+
+    logger.printf("Invalid white type %u in EEPROM, restoring default\n",
+                  static_cast<unsigned>(G.wType));
+    G.wType = WHITE_LEDTYPE;
+}
+
+//------------------------------------------------------------------------------
+
+void ensureMinuteLedCount() {
+    if (minuteLedCountIsValid(G.minuteLedCount)) {
+        return;
+    }
+
+    G.minuteLedCount = minuteLedCountFor(G.minuteVariant, MINUTE_LEDS_WIRED_4);
+    logger.printf("Invalid minute LED count in EEPROM, deriving %u from the "
+                  "minute variant\n",
+                  G.minuteLedCount);
+}
+
+//------------------------------------------------------------------------------
+
+void ensureWeatherData() {
+#ifdef OWM_CITY_ID
+    static_assert(sizeof(OWM_CITY_ID) <= sizeof(G.openWeatherMap.cityid),
+                  "OWM_CITY_ID is too long");
+    if (G.openWeatherMap.cityid[0] == '\0') {
+        strlcpy(G.openWeatherMap.cityid, OWM_CITY_ID,
+                sizeof(G.openWeatherMap.cityid));
+        logger.println("No OpenWeatherMap city ID in EEPROM, using Config.h");
+    }
+#endif
+#ifdef OWM_API_KEY
+    static_assert(sizeof(OWM_API_KEY) <= sizeof(G.openWeatherMap.apikey),
+                  "OWM_API_KEY is too long");
+    if (G.openWeatherMap.apikey[0] == '\0') {
+        strlcpy(G.openWeatherMap.apikey, OWM_API_KEY,
+                sizeof(G.openWeatherMap.apikey));
+        logger.println("No OpenWeatherMap API key in EEPROM, using Config.h");
+    }
+#endif
 }
 
 //------------------------------------------------------------------------------
@@ -297,10 +487,10 @@ void setup() {
     //-------------------------------------
 #if GENERAL_VERBOSE
     Serial.begin(115200);
-    Serial.println("");
-    Serial.println("--------------------------------------");
-    Serial.println("Begin Setup");
-    Serial.println("--------------------------------------");
+    logger.println("");
+    logger.println("--------------------------------------");
+    logger.println("Begin Setup");
+    logger.println("--------------------------------------");
 #endif
     //-------------------------------------
     // Read / initialize EEPROM
@@ -311,20 +501,43 @@ void setup() {
     ensureHardwarePins();
     ensureI2CPins();
     ensureTimezone();
+    ensureTransitionType();
+    ensureFireSettings();
+    ensureEffectSpeed();
+    ensureMinuteVariant();
+    ensureSecondVariant();
+    ensureItIsVariant();
+    ensureColorType();
+    ensureBuildType();
+    ensureWhiteType();
+    ensureMinuteLedCount();
 
     //-------------------------------------
+
+    applyTimezone();
+    network.setPortalHandlers(
+        [](time_t utc) {
+            struct timeval tv;
+            tv.tv_sec = utc;
+            tv.tv_usec = 0;
+            settimeofday(&tv, nullptr);
+            if (externalRTC) {
+                RTC.adjust(DateTime(utc));
+            }
+        },
+        portalSettings::render, portalSettings::apply);
 
     // Read the power cycle count from EEPROM
     powerCycleCount = EEPROM.read(POWER_CYCLE_COUNT_ADDRESS);
     incrementPowerCycleCount();
-    Serial.print("Power cycle count: ");
-    Serial.println(powerCycleCount);
+    logger.print("Power cycle count: ");
+    logger.println(powerCycleCount);
     if (powerCycleCount == CAPTIVE_PORTAL_POWER_CYCLE_COUNT) {
-        Serial.println("Enable captive portal");
+        logger.println("Enable captive portal");
         network.startConfigPortal();
     } else if (powerCycleCount == FACTORY_RESET_POWER_CYCLE_COUNT) {
         G.sernr++;
-        Serial.println("Reset to initial values");
+        logger.println("Reset to initial values");
     }
 
     //-------------------------------------
@@ -340,26 +553,25 @@ void setup() {
         G.param1 = 0;
         G.progInit = true;
         G.conf = COMMAND_IDLE;
-        for (uint8_t i = 0; i < 3; i++) {
+        for (uint8_t i = 0; i < ColorPositionCount; i++) {
             G.color[i] = {0, 0, 0};
         }
         G.color[Foreground] = HsbColor(DEFAULT_HUE / 360.f, 1.f, 0.5f);
+        // Second gradient colour: a third of the colour circle further on, so
+        // the default gradient is visible without configuring anything.
+        G.color[GradientEnd] =
+            HsbColor(fmodf(DEFAULT_HUE / 360.f + 0.33f, 1.f), 1.f, 0.5f);
         G.effectBri = 2;
-        G.effectSpeed = 5;
+        G.effectSpeed = EFFECT_SPEED_DEFAULT;
+        G.fireCooling = FIRE_COOLING_DEFAULT;
+        G.fireSparking = FIRE_SPARKING_DEFAULT;
         G.client_nr = 0;
         G.secondVariant = SecondVariant::Off;
+        G.secondsFrameLedCount = 0;
         G.bitmapSymbol = BitmapSymbol::HEART;
-// C++23 #elifdef doesn't work yet
-#ifdef MINUTE_Off
-        G.minuteVariant = MinuteVariant::Off;
-#endif
-#ifdef MINUTE_LED4x
-        G.minuteVariant = MinuteVariant::LED4x;
-#endif
-#ifdef MINUTE_LED7x
-        G.minuteVariant = MinuteVariant::LED7x;
-#endif
-        G.itIsVariant = ItIsVariant::Permanent;
+        G.minuteVariant = defaultMinuteVariant();
+        G.minuteLedCount =
+            minuteLedCountFor(G.minuteVariant, MINUTE_LEDS_WIRED_4);
         strcpy(G.openWeatherMap.cityid, "");
         strcpy(G.openWeatherMap.apikey, "");
         strcpy(G.timeserver, "europe.pool.ntp.org");
@@ -381,27 +593,9 @@ void setup() {
         G.layoutVariant[FlipHorzVert] = FLIP_HORIZONTAL_VERTICAL;
         G.layoutVariant[ExtraLedPerRow] = EXTRA_LED_PER_ROW;
         G.layoutVariant[MeanderRows] = MEANDER_ROWS;
-        G.languageVariant[ItIs15] = false;
-        G.languageVariant[ItIs20] = false;
-        G.languageVariant[ItIs40] = false;
-        G.languageVariant[ItIs45] = false;
         G.languageVariant[EN_ShowAQuarter] = false;
 
-#ifdef IT_IS_Off
-        G.itIsVariant = ItIsVariant::Off;
-
-#elif defined(IT_IS_Permanent)
-        G.itIsVariant = ItIsVariant::Permanent;
-
-#elif defined(IT_IS_Quarterly)
-        G.itIsVariant = ItIsVariant::Quarterly;
-
-#elif defined(IT_IS_HalfHourly)
-        G.itIsVariant = ItIsVariant::HalfHourly;
-
-#elif defined(IT_IS_Hourly)
-        G.itIsVariant = ItIsVariant::Hourly;
-#endif
+        G.itIsVariant = defaultItIsVariant();
 
 #ifdef MQTT_SERVER
         strlcpy(G.mqtt.serverAdress, MQTT_SERVER, sizeof(G.mqtt.serverAdress));
@@ -442,6 +636,8 @@ void setup() {
 #endif
 
         G.clockTypeDef = DEFAULT_LAYOUT;
+        usedClockType = clockWork.getPointer(G.clockTypeDef);
+        clockWork.checkForValidLanguageVariant();
         G.buildTypeDef = DEFAULT_BUILDTYPE;
         G.Colortype = DEFAULT_LEDTYPE;
         G.wType = WHITE_LEDTYPE;
@@ -450,6 +646,7 @@ void setup() {
         G.bootLedSweep = BOOT_LEDSWEEP;
         G.bootShowWifi = true;
         G.bootShowIP = BOOT_SHOWIP;
+        G.telnetEnabled = TELNET_ENABLED;
 
         G.autoBrightEnabled = 0;
         G.autoBrightMin = 10;
@@ -457,8 +654,7 @@ void setup() {
         G.autoBrightPeak = 750;
         G.transitionType = 0; // Transition::NO_TRANSITION;
         G.transitionDuration = 2;
-        G.transitionSpeed = 30;
-        G.transitionColorize = 0;
+        G.colorize = 0;
         G.transitionDemo = false;
 
         for (uint8_t i = 0; i < MAX_BIRTHDAY_COUNT; i++) {
@@ -469,8 +665,10 @@ void setup() {
         i2cBus::setDefaultPins(G.i2cSdaPin, G.i2cSclPin);
 
         eeprom::write();
-        Serial.println("EEPROM written");
+        logger.println("EEPROM written");
     }
+
+    ensureWeatherData();
 
     // Initialization of COMMAND_MODE_xxx (color)
     G.progInit = true;
@@ -479,14 +677,22 @@ void setup() {
     // Get Pointer for ClockType
     //-------------------------------------
 
+    if (!isValidModeCommand(G.prog)) {
+        logger.printf("Invalid Programm %u in EEPROM, using word clock\n",
+                      G.prog);
+        G.prog = COMMAND_MODE_WORD_CLOCK;
+        eeprom::write();
+    }
+
     if (!isValidClockTypeDef(G.clockTypeDef)) {
-        Serial.printf("Invalid ClockType %u in EEPROM, using default %u\n",
+        logger.printf("Invalid ClockType %u in EEPROM, using default %u\n",
                       G.clockTypeDef, DEFAULT_LAYOUT);
         G.clockTypeDef = DEFAULT_LAYOUT;
         eeprom::write();
     }
 
     usedClockType = clockWork.getPointer(G.clockTypeDef);
+    clockWork.normalizeMinuteVariant();
 
     // Area that will be animated:
     //         LED frame horizontal
@@ -494,8 +700,8 @@ void setup() {
     //         Number of rows (including frames)
     //         Number of columns (including frames)
     // TODO: Get frame width from usedClockType.
-    transition = new Transition(usedClockType->rowsWordMatrix(),
-                                usedClockType->colsWordMatrix());
+    renderPipeline.resize(usedClockType->rowsWordMatrix(),
+                          usedClockType->colsWordMatrix());
 
     if (usedClockType->numPixelsFrameMatrix() != 0) {
         secondsFrame = new SecondsFrame(usedClockType->numPixelsFrameMatrix());
@@ -509,7 +715,7 @@ void setup() {
 
     clockWork.initHardwareButtons();
 
-    Serial.println("LED Init");
+    logger.println("LED Init");
     clockWork.initLedStrip(G.Colortype);
     if (G.bootLedBlink) {
         clockWork.initBootLedBlink();
@@ -532,15 +738,15 @@ void setup() {
     // Start external real-time clock
     //-------------------------------------
 
-    if (RTC.begin() == true) {
-        Serial.println("External real-time clock found");
+    if (i2cBus::pinsAreEnabled(G.i2cSdaPin, G.i2cSclPin) && RTC.begin()) {
+        logger.println("External real-time clock found");
         struct timeval tv;
         tv.tv_sec = RTC.now().unixtime();
         settimeofday(&tv, nullptr);
         network.rtcMode();
         externalRTC = true;
     } else {
-        Serial.println("No external real-time clock found");
+        logger.println("No external real-time clock found");
         externalRTC = false;
     }
 #ifdef ESP8266
@@ -559,11 +765,12 @@ void setup() {
     network.setup(G.hostname);
 #if WIFI_VERBOSE
     int strength = network.getQuality();
-    Serial.printf("Signal strength: %i\n", strength);
+    logger.printf("Signal strength: %i\n", strength);
 #endif
     wifiStart();
-    configTime(0, 0, G.timeserver);
-    applyTimezone();
+    logger.setEnabled(G.telnetEnabled == 1);
+    ensureTimezone();
+    configTzTime(G.timezone, G.timeserver);
 
     delay(50);
 
@@ -602,7 +809,7 @@ void setup() {
     webSocket.begin();
     webSocket.onEvent(webSocketEvent);
 
-    Serial.println("Websocket started");
+    logger.println("Websocket started");
 
     //-------------------------------------
     // mDNS
@@ -612,55 +819,59 @@ void setup() {
     MDNS.addService("ota", "tcp", 81);
 
     //-------------------------------------
-    Serial.println("--------------------------------------");
-    Serial.println("ESP Wordclock");
-    Serial.printf("Version         : %s\n", VERSION);
+    logger.println("--------------------------------------");
+    logger.println("ESP Wordclock");
+    logger.printf("Version         : %s\n", VERSION);
 
 #ifdef ESP8266
-    Serial.printf("Chip ID         : %08X\n", ESP.getChipId());
-    Serial.printf("CPU Speed       : %u MHz \n\n", ESP.getCpuFreqMHz());
+    logger.printf("Chip ID         : %08X\n", ESP.getChipId());
+    logger.printf("CPU Speed       : %u MHz \n\n", ESP.getCpuFreqMHz());
 #elif defined(ESP32)
-    Serial.printf("Chip ID         : %08X\n", (uint32_t)ESP.getEfuseMac());
-    Serial.printf("CPU Speed       : %u MHz \n\n", getCpuFrequencyMhz());
+    logger.printf("Chip ID         : %08X\n", (uint32_t)ESP.getEfuseMac());
+    logger.printf("CPU Speed       : %u MHz \n\n", getCpuFrequencyMhz());
 #endif
 
-    Serial.printf("Flash Size : %u KByte\n", ESP.getFlashChipSize() / 1024);
-    Serial.printf("Flash ide Speed : %u\n\n", ESP.getFlashChipSpeed());
+    logger.printf("Flash Size : %u KByte\n", ESP.getFlashChipSize() / 1024);
+    logger.printf("Flash ide Speed : %u\n\n", ESP.getFlashChipSpeed());
 
-    Serial.printf("Free Heap Size  : %u Byte\n", ESP.getFreeHeap());
-    Serial.printf("Sketch Size     : %u Byte \n", ESP.getSketchSize());
-    Serial.printf("Free Sketch Size: %u Byte \n\n", ESP.getFreeSketchSpace());
+    logger.printf("Free Heap Size  : %u Byte\n", ESP.getFreeHeap());
+    logger.printf("Sketch Size     : %u Byte \n", ESP.getSketchSize());
+    logger.printf("Free Sketch Size: %u Byte \n\n", ESP.getFreeSketchSpace());
 
-    Serial.printf("SDK Version     : %s\n", ESP.getSdkVersion());
-    Serial.print("COMPILED        : ");
-    Serial.print(__DATE__);
-    Serial.print(" ");
-    Serial.println(__TIME__);
+    logger.printf("SDK Version     : %s\n", ESP.getSdkVersion());
+    logger.print("COMPILED        : ");
+    logger.print(__DATE__);
+    logger.print(" ");
+    logger.println(__TIME__);
 
     //-------------------------------------
     // Auto brightness
     //-------------------------------------
+
+#if defined(ESP32)
+    analogReadResolution(10);
+#endif
 
     // Find BH1750 and initialize if available else fallback to LDR if available
     byte bh1750Address = i2cBus::findBH1750Address(G.i2cSdaPin, G.i2cSclPin);
 
     if (bh1750Address != 0) {
         lightMeter.begin(BH1750::CONTINUOUS_HIGH_RES_MODE, bh1750Address);
-        Serial.println("BH1750 initialized");
+        logger.println("BH1750 initialized");
         bh1750Initialized = true;
         autoBrightUsingBH1750 = true;
     } else {
-        Serial.println("BH1750 initialisation error, using LDR if available");
+        logger.println("BH1750 initialisation error, using LDR if available");
         bh1750Initialized = false;
         autoBrightUsingBH1750 = false;
     }
 
     //-------------------------------------
 
-    Serial.println("--------------------------------------");
-    Serial.println("End Setup");
-    Serial.println("--------------------------------------");
-    Serial.println("");
+    logger.println("--------------------------------------");
+    logger.println("End Setup");
+    logger.println("--------------------------------------");
+    logger.println("");
 
     //-------------------------------------
     // Reset Powercycle Counter
@@ -676,11 +887,6 @@ void setup() {
     if (secondsFrame) {
         secondsFrame->initFrame();
     }
-
-    //-------------------------------------
-    // Transition Init
-    //-------------------------------------
-    transition->init();
 
     //-------------------------------------
     // Setup Done
@@ -710,6 +916,7 @@ void loop() {
     // Network
     //------------------------------------------------
     network.loop();
+    logger.loop();
 #ifdef ESP8266
     MDNS.update();
 #endif
@@ -735,12 +942,9 @@ void loop() {
     }
 
     //------------------------------------------------
-    // Transition
+    // Render Pipeline
     //------------------------------------------------
-    transition->loop(tm); // must be called periodically
-
-    // make the time run faster in the demo mode of the transition
-    transition->demoMode(_hour, _minute, _second);
+    renderPipeline.loop(tm); // must be called periodically
 
     //------------------------------------------------
     // Clockwork

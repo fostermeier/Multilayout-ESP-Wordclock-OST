@@ -7,6 +7,8 @@
 #include "Mqtt.h"
 
 #include "Led.h"
+#include "Modes/ModeTable.h"
+#include "TelnetLog.h"
 #include "WebPageAdapter.h"
 #include <ArduinoJson.h>
 #include <PubSubClient.h>
@@ -41,67 +43,181 @@ Mqtt *mqttInstance = nullptr;
 
 PubSubClient mqttClient(client);
 
+static String topic(const char *suffix) {
+    return String(G.mqtt.topic) + "/" + suffix;
+}
+
+static void broadcastToWeb(JsonDocument &doc) {
+    char buffer[200];
+    size_t length = serializeJson(doc, buffer);
+    webSocket.broadcastTXT(buffer, length);
+}
+
+template <typename T>
+static void broadcastToWeb(const char *command, const char *key, T value) {
+    StaticJsonDocument<200> doc;
+    doc["command"] = command;
+    doc[key] = value;
+    broadcastToWeb(doc);
+}
+
 // Keep inbound payloads bounded; PubSubClient's default buffer is smaller, but
 // discovery raises it and callbacks should still avoid variable-length stacks.
 static constexpr unsigned int MQTT_MAX_PAYLOAD_LENGTH = 512;
+
+static constexpr int32_t MQTT_CONNECT_TIMEOUT_MS = 2000;
+
+static const char *mqttFailure = "disconnected";
+
+static const char *failureForState(int state) {
+    switch (state) {
+    case MQTT_CONNECT_BAD_CREDENTIALS:
+        return "bad-credentials";
+    case MQTT_CONNECT_UNAUTHORIZED:
+        return "unauthorized";
+    case MQTT_CONNECT_BAD_CLIENT_ID:
+        return "bad-client-id";
+    case MQTT_CONNECT_BAD_PROTOCOL:
+    case MQTT_CONNECT_UNAVAILABLE:
+        return "refused";
+    default:
+        return "unreachable";
+    }
+}
+
+static bool connectToBroker() {
+    if (client.connected()) {
+        return true;
+    }
+
+    IPAddress brokerIp;
+#ifdef ESP8266
+    const int resolved =
+        WiFi.hostByName(G.mqtt.serverAdress, brokerIp, MQTT_CONNECT_TIMEOUT_MS);
+#else
+    const int resolved = WiFi.hostByName(G.mqtt.serverAdress, brokerIp);
+#endif
+    if (resolved != 1) {
+        logger.println("MQTT: DNS lookup for broker failed");
+        mqttFailure = "server-not-found";
+        return false;
+    }
+
+#ifdef ESP8266
+    client.setTimeout(MQTT_CONNECT_TIMEOUT_MS);
+    const bool ok = client.connect(brokerIp, G.mqtt.port);
+#else
+    const bool ok =
+        client.connect(brokerIp, G.mqtt.port, MQTT_CONNECT_TIMEOUT_MS);
+#endif
+    if (!ok) {
+        logger.println("MQTT: Connection to broker failed");
+        mqttFailure = "unreachable";
+    }
+    return ok;
+}
 
 // Home Assistant's birth message: HA publishes this when it (re)starts, the cue
 // to re-announce discovery and state.
 #define HOMEASSISTANT_STATUS_TOPIC HOMEASSISTANT_DISCOVERY_TOPIC "/status"
 
-// Stream a (potentially large) retained JSON document to the broker without a
-// full-payload buffer. PubSubClient only needs room for the header and topic,
-// so the device-based discovery bundle can exceed the configured buffer size.
+// Stream a retained JSON document to the broker without a full-payload buffer.
+// PubSubClient only needs room for the header and topic, so discovery configs
+// can exceed the configured buffer size.
 static bool publishJsonStream(const String &topic, const JsonDocument &doc) {
     if (doc.overflowed()) {
-        Serial.print("MQTT: Discovery document overflowed for topic ");
-        Serial.println(topic);
+        logger.print("MQTT: Discovery document overflowed for topic ");
+        logger.println(topic);
         return false;
     }
     size_t len = measureJson(doc);
     if (!mqttClient.beginPublish(topic.c_str(), len, true)) {
-        Serial.print("MQTT: Failed to begin discovery publish on ");
-        Serial.println(topic);
+        logger.print("MQTT: Failed to begin discovery publish on ");
+        logger.println(topic);
         return false;
     }
     serializeJson(doc, mqttClient);
     return mqttClient.endPublish();
 }
 
-// Add a diagnostic sensor component to a device-based discovery bundle. Keys
-// are the Home Assistant short forms (p=platform, dev_cla=device_class, etc.).
-// A null argument omits its key. The component id doubles as the unique_id
-// suffix so it stays stable.
-static void addDiagSensor(JsonObject components, const String &deviceId,
-                          const char *id, const char *name,
-                          const char *deviceClass, const char *unit,
-                          const char *icon, const char *stateClass,
-                          const char *valueTemplate) {
-    JsonObject c = components.createNestedObject(id);
-    c["p"] = "sensor";
-    c["uniq_id"] = deviceId + "_" + id;
-    c["name"] = name;
-    if (deviceClass)
-        c["dev_cla"] = deviceClass;
-    if (unit)
-        c["unit_of_meas"] = unit;
-    if (icon)
-        c["ic"] = icon;
-    if (stateClass)
-        c["stat_cla"] = stateClass;
-    c["ent_cat"] = "diagnostic";
-    c["stat_t"] = String(G.mqtt.topic) + "/diagnostics";
-    c["val_tpl"] = valueTemplate;
+static String discoveryTopic(const char *platform, const String &node) {
+    return String(HOMEASSISTANT_DISCOVERY_TOPIC) + "/" + platform + "/" + node +
+           "/config";
 }
 
-// Clear a retained per-entity discovery config left behind by firmware versions
-// that published one topic per entity, so migrating to the device-based bundle
-// does not leave duplicate entities in Home Assistant.
-static void clearLegacyDiscovery(const String &platform, const String &node) {
-    mqttClient.publish((String(HOMEASSISTANT_DISCOVERY_TOPIC) + "/" + platform +
-                        "/" + node + "/config")
-                           .c_str(),
-                       "", true);
+static String macDiscoveryNode() {
+    String node = WiFi.macAddress();
+    node.replace(":", "");
+    return node;
+}
+
+static void beginDiscovery(JsonDocument &doc, const String &deviceId) {
+    doc.clear();
+    doc["avty_t"] = topic("availability");
+    doc["pl_avail"] = "online";
+    doc["pl_not_avail"] = "offline";
+
+    JsonObject device = doc.createNestedObject("dev");
+    device.createNestedArray("ids").add(deviceId);
+    JsonArray macConnection =
+        device.createNestedArray("cns").createNestedArray();
+    macConnection.add("mac");
+    macConnection.add(deviceId);
+    device["name"] = String(G.mqtt.clientId);
+    device["sw"] = VERSION;
+    device["mdl"] = "Word Clock";
+    device["mf"] = "ESPWortuhr";
+    device["cu"] = "http://" + WiFi.localIP().toString();
+
+    JsonObject origin = doc.createNestedObject("o");
+    origin["name"] = "ESPWortuhr";
+    origin["sw"] = VERSION;
+    origin["url"] = "https://github.com/ESPWortuhr/Wortuhr";
+}
+
+// Publish a diagnostic sensor entity config. Keys are the Home Assistant short
+// forms (dev_cla=device_class, etc.). A null argument omits its key. The id
+// doubles as the unique_id and discovery node suffix so both stay stable.
+static void publishDiagSensor(JsonDocument &doc, const String &deviceId,
+                              const String &node, const char *id,
+                              const char *name, const char *deviceClass,
+                              const char *unit, const char *icon,
+                              const char *stateClass,
+                              const char *valueTemplate) {
+    beginDiscovery(doc, deviceId);
+    doc["uniq_id"] = deviceId + "_" + id;
+    doc["name"] = name;
+    if (deviceClass)
+        doc["dev_cla"] = deviceClass;
+    if (unit)
+        doc["unit_of_meas"] = unit;
+    if (icon)
+        doc["ic"] = icon;
+    if (stateClass)
+        doc["stat_cla"] = stateClass;
+    doc["ent_cat"] = "diagnostic";
+    doc["stat_t"] = topic("diagnostics");
+    doc["val_tpl"] = valueTemplate;
+    publishJsonStream(discoveryTopic("sensor", node + "_" + id), doc);
+}
+
+// Clear a retained discovery config that this firmware no longer publishes, so
+// it does not leave stale or duplicate entities in Home Assistant.
+static void clearDiscovery(const char *platform, const String &node) {
+    mqttClient.publish(discoveryTopic(platform, node).c_str(), "", true);
+}
+
+static constexpr uint32_t DISCOVERY_MIGRATION_DELAY_MS = 1000;
+static bool discoveryMigrated = false;
+static bool discoveryMigrationPending = false;
+static uint32_t discoveryMigrationStartedAt = 0;
+
+static void clearRetiredDiscovery() {
+    String node = macDiscoveryNode();
+    clearDiscovery("device", node);
+    clearDiscovery("light", String(G.mqtt.topic) + "/light");
+    clearDiscovery("sensor", node + "_adc_value");
+    clearDiscovery("sensor", node + "_adc_raw");
 }
 
 // Home Assistant "select" entities exchange human-readable labels, while the
@@ -118,13 +234,18 @@ struct LabeledValue {
 static const LabeledValue TRANSITION_TYPES[] = {
     {"Off", 0},         {"Roll Up", 1}, {"Roll Down", 2}, {"Shift Left", 3},
     {"Shift Right", 4}, {"Fade", 5},    {"Laser", 6},     {"Matrix Rain", 7},
-    {"Balls", 8},       {"Fire", 9},    {"Snake", 10},    {"Random", 11}};
+    {"Balls", 8},       {"Fire", 9},    {"Snake", 10},    {"Random", 11},
+    {"Rotation", 12}};
 
 static const LabeledValue TRANSITION_COLORIZE[] = {
-    {"Off", 0}, {"Words", 1}, {"Characters", 2}};
+    {"Off", 0}, {"Gradient", 1}, {"Random", 2}};
 
 static const LabeledValue TRANSITION_DURATION[] = {
     {"Short", 1}, {"Medium", 2}, {"Long", 3}};
+
+static const LabeledValue SYMBOLS[] = {
+    {"Heart", HEART}, {"Smiley", SMILEY}, {"Note", NOTE}, {"Snow", SNOW},
+    {"Mail", MAIL},   {"Bell", BELL},     {"Stop", STOP}, {"Standby", STBY}};
 
 // Return the label for a stored value, or fallback if the value is unknown.
 static const char *labelForValue(const LabeledValue *table, size_t count,
@@ -149,23 +270,24 @@ static bool valueForLabel(const LabeledValue *table, size_t count,
     return false;
 }
 
-// Add a "select" component (options list with label<->value mapping) to a
-// device-based discovery bundle, as a config entity.
-static void addSelect(JsonObject components, const String &deviceId,
-                      const char *id, const char *name, const char *icon,
-                      const LabeledValue *table, size_t count) {
-    JsonObject c = components.createNestedObject(id);
-    c["p"] = "select";
-    c["uniq_id"] = deviceId + "_" + id;
-    c["name"] = name;
+// Publish a "select" entity config (options list with label<->value mapping)
+// as a config entity.
+static void publishSelect(JsonDocument &doc, const String &deviceId,
+                          const String &node, const char *id, const char *name,
+                          const char *icon, const LabeledValue *table,
+                          size_t count) {
+    beginDiscovery(doc, deviceId);
+    doc["uniq_id"] = deviceId + "_" + id;
+    doc["name"] = name;
     if (icon)
-        c["ic"] = icon;
-    c["ent_cat"] = "config";
-    c["stat_t"] = String(G.mqtt.topic) + "/" + id + "/state";
-    c["cmd_t"] = String(G.mqtt.topic) + "/" + id + "/set";
-    JsonArray options = c.createNestedArray("options");
+        doc["ic"] = icon;
+    doc["ent_cat"] = "config";
+    doc["stat_t"] = topic(id) + "/state";
+    doc["cmd_t"] = topic(id) + "/set";
+    JsonArray options = doc.createNestedArray("options");
     for (size_t i = 0; i < count; i++)
         options.add(table[i].label);
+    publishJsonStream(discoveryTopic("select", node + "_" + id), doc);
 }
 
 // Register the instance used by PubSubClient's static callback hook.
@@ -195,22 +317,25 @@ Output:
 None
 */
 
-void Mqtt::processState(const JsonDocument &doc) {
+bool Mqtt::processState(const JsonDocument &doc) {
     if (doc.containsKey("state")) {
         const char *state = doc["state"] | "";
         bool stateChanged = false;
         if (!strcmp(state, "ON")) {
-            Serial.println("MQTT: Turning ON");
+            logger.println("MQTT: Turning ON");
             led.setState(true);
             stateChanged = true;
         } else if (!strcmp(state, "OFF")) {
-            Serial.println("MQTT: Turning OFF");
+            logger.println("MQTT: Turning OFF");
             led.setState(false);
             stateChanged = true;
         }
-        if (stateChanged && mqttInstance)
-            mqttInstance->sendState();
+        if (stateChanged) {
+            webStateChanged = true;
+        }
+        return stateChanged;
     }
+    return false;
 }
 
 //------------------------------------------------------------------------------
@@ -230,44 +355,19 @@ Output:
 None
 */
 
-void Mqtt::processEffect(const JsonDocument &doc) {
+bool Mqtt::processEffect(const JsonDocument &doc) {
     if (doc.containsKey("effect")) {
-        const char *effect = doc["effect"] | "";
-        bool effectChanged = false;
-
-        if (!strcmp("Wordclock", effect)) {
-            G.prog = COMMAND_MODE_WORD_CLOCK;
-            effectChanged = true;
-        } else if (!strcmp("Seconds", effect)) {
-            G.prog = COMMAND_MODE_SECONDS;
-            effectChanged = true;
-        } else if (!strcmp("Digitalclock", effect)) {
-            G.prog = COMMAND_MODE_DIGITAL_CLOCK;
-            effectChanged = true;
-        } else if (!strcmp("Scrollingtext", effect)) {
-            G.prog = COMMAND_MODE_SCROLLINGTEXT;
-            effectChanged = true;
-        } else if (!strcmp("Rainbowcycle", effect)) {
-            G.prog = COMMAND_MODE_RAINBOWCYCLE;
-            effectChanged = true;
-        } else if (!strcmp("Rainbow", effect)) {
-            G.prog = COMMAND_MODE_RAINBOW;
-            effectChanged = true;
-        } else if (!strcmp("Color", effect)) {
-            G.prog = COMMAND_MODE_COLOR;
-            effectChanged = true;
-        } else if (!strcmp("Symbol", effect)) {
-            G.prog = COMMAND_MODE_SYMBOL;
-            effectChanged = true;
+        const ModeEntry *mode = findModeByName(doc["effect"] | "");
+        if (mode == nullptr) {
+            return false;
         }
-
-        if (effectChanged) {
-            G.progInit = true;
-            parametersChanged = true;
-            if (mqttInstance)
-                mqttInstance->sendState();
-        }
+        G.prog = mode->command;
+        G.progInit = true;
+        parametersChanged = true;
+        webStateChanged = true;
+        return true;
     }
+    return false;
 }
 
 //------------------------------------------------------------------------------
@@ -292,13 +392,7 @@ void Mqtt::processScrollingText(const JsonDocument &doc) {
         strlcpy(G.scrollingText, doc["scrolling_text"] | "",
                 sizeof(G.scrollingText));
 
-        // Send update to web interface
-        StaticJsonDocument<200> webDoc;
-        webDoc["command"] = "scrolltext";
-        webDoc["scrolling_text"] = G.scrollingText;
-        char buffer[200];
-        serializeJson(webDoc, buffer);
-        webSocket.broadcastTXT(buffer, strlen(buffer));
+        broadcastToWeb("scrolltext", "scrolling_text", G.scrollingText);
     }
 }
 
@@ -319,7 +413,7 @@ Output:
 None
 */
 
-void Mqtt::processColor(const JsonDocument &doc) {
+bool Mqtt::processColor(const JsonDocument &doc) {
     JsonObjectConst color = doc["color"];
     if (!color.isNull() && color.containsKey("h") && color.containsKey("s")) {
         // Convert values from Home Assistant (0-360 for Hue, 0-100 for
@@ -330,21 +424,10 @@ void Mqtt::processColor(const JsonDocument &doc) {
         // Keep current brightness
         G.color[Foreground] = HsbColor(h, s, G.color[Foreground].B);
         parametersChanged = true;
-
-        // Send update to web interface
-        StaticJsonDocument<200> webDoc;
-        webDoc["command"] = "color";
-        webDoc["h"] = round(h * 360); // Convert to 0-360 degrees
-        webDoc["s"] = round(s * 100); // Convert to 0-100%
-        webDoc["v"] = round(G.color[Foreground].B * 100); // Convert to 0-100%
-        char buffer[200];
-        serializeJson(webDoc, buffer);
-        webSocket.broadcastTXT(buffer, strlen(buffer));
-
-        if (mqttInstance) {
-            mqttInstance->sendState();
-        }
+        webStateChanged = true;
+        return true;
     }
+    return false;
 }
 
 //------------------------------------------------------------------------------
@@ -364,13 +447,13 @@ Output:
 None
 */
 
-void Mqtt::processBrightness(const JsonDocument &doc) {
+bool Mqtt::processBrightness(const JsonDocument &doc) {
     if (doc.containsKey("brightness")) {
         // Manual brightness commands must not fight the ambient-light loop.
         if (G.autoBrightEnabled) {
-            Serial.println("MQTT: Ignoring brightness change - auto brightness "
+            logger.println("MQTT: Ignoring brightness change - auto brightness "
                            "is enabled");
-            return;
+            return false;
         }
 
         int rawBrightness = constrain(doc["brightness"] | 0, 0, 255);
@@ -380,14 +463,15 @@ void Mqtt::processBrightness(const JsonDocument &doc) {
         // Set brightness directly
         G.color[Foreground] =
             HsbColor(G.color[Foreground].H, G.color[Foreground].S, brightness);
-        Serial.print("MQTT: Setting manual brightness: ");
-        Serial.println(brightness);
+        G.color[GradientEnd].B = brightness;
+        logger.print("MQTT: Setting manual brightness: ");
+        logger.println(brightness);
 
         parametersChanged = true;
-
-        if (mqttInstance)
-            mqttInstance->sendState();
+        webStateChanged = true;
+        return true;
     }
+    return false;
 }
 
 //------------------------------------------------------------------------------
@@ -438,64 +522,61 @@ void Mqtt::init() {
     mqttClient.setCallback(callback);
 
     // Configure LWT (Last Will and Testament)
-    String availabilityTopic = String(G.mqtt.topic) + "/availability";
+    String availabilityTopic = topic("availability");
 
-    if (checkIfMqttUserIsEmpty()) {
-        mqttClient.connect(G.mqtt.clientId, availabilityTopic.c_str(),
-                           0,          // QoS
-                           true,       // retain
-                           "offline"); // Last Will Message
-    } else {
-        mqttClient.connect(G.mqtt.clientId, G.mqtt.user, G.mqtt.password,
-                           availabilityTopic.c_str(),
-                           0,          // QoS
-                           true,       // retain
-                           "offline"); // Last Will Message
+    if (!isConnected()) {
+        if (!connectToBroker()) {
+            return;
+        }
+
+        bool connected;
+        if (checkIfMqttUserIsEmpty()) {
+            connected =
+                mqttClient.connect(G.mqtt.clientId, availabilityTopic.c_str(),
+                                   0,          // QoS
+                                   true,       // retain
+                                   "offline"); // Last Will Message
+        } else {
+            connected =
+                mqttClient.connect(G.mqtt.clientId, G.mqtt.user,
+                                   G.mqtt.password, availabilityTopic.c_str(),
+                                   0,          // QoS
+                                   true,       // retain
+                                   "offline"); // Last Will Message
+        }
+        if (!connected) {
+            logger.print("MQTT: Broker refused connection, state ");
+            logger.println(mqttClient.state());
+            mqttFailure = failureForState(mqttClient.state());
+            return;
+        }
+        mqttFailure = "disconnected";
     }
-    delay(50);
 
     // Send online status immediately after connection
     mqttClient.publish(availabilityTopic.c_str(), "online", true);
 
     // Main control
-    mqttClient.subscribe((std::string(G.mqtt.topic) + "/cmd").c_str());
-    delay(50);
+    mqttClient.subscribe(topic("cmd").c_str());
 
     // Re-announce discovery and state when Home Assistant (re)starts.
     mqttClient.subscribe(HOMEASSISTANT_STATUS_TOPIC);
-    delay(50);
 
     // Additional Topics
-    mqttClient.subscribe(
-        (std::string(G.mqtt.topic) + "/scrolltext/set").c_str());
-    delay(50);
-    mqttClient.subscribe(
-        (std::string(G.mqtt.topic) + "/effect_speed/set").c_str());
-    delay(50);
-    mqttClient.subscribe(
-        (std::string(G.mqtt.topic) + "/auto_brightness/set").c_str());
-    delay(50);
+    mqttClient.subscribe(topic("scrolltext/set").c_str());
+    mqttClient.subscribe(topic("effect_speed/set").c_str());
+    mqttClient.subscribe(topic("auto_brightness/set").c_str());
+    mqttClient.subscribe(topic("symbol/set").c_str());
 
     // Transition settings
-    mqttClient.subscribe(
-        (std::string(G.mqtt.topic) + "/transition_type/set").c_str());
-    delay(50);
-    mqttClient.subscribe(
-        (std::string(G.mqtt.topic) + "/transition_colorize/set").c_str());
-    delay(50);
-    mqttClient.subscribe(
-        (std::string(G.mqtt.topic) + "/transition_duration/set").c_str());
-    delay(50);
-    mqttClient.subscribe(
-        (std::string(G.mqtt.topic) + "/transition_speed/set").c_str());
-    delay(50);
+    mqttClient.subscribe(topic("transition_type/set").c_str());
+    mqttClient.subscribe(topic("transition_colorize/set").c_str());
+    mqttClient.subscribe(topic("transition_duration/set").c_str());
 
-    if (isConnected()) {
-        Serial.println("MQTT Connected");
-        sendDiscovery(); // Re-announce entities so they self-heal after a
-                         // broker restart or purge of retained config
-        sendState();     // Send initial state
-    }
+    logger.println("MQTT Connected");
+    sendDiscovery(); // Re-announce entities so they self-heal after a
+                     // broker restart or purge of retained config
+    sendState();     // Send initial state
 }
 
 //------------------------------------------------------------------------------
@@ -521,14 +602,14 @@ void Mqtt::reInit() {
 
     if (millis() - lastRetryTime >= retryIntervall) {
         retryCount++;
-        Serial.print("Reconnecting to MQTT Server. Try ");
-        Serial.println(retryCount);
+        logger.print("Reconnecting to MQTT Server. Try ");
+        logger.println(retryCount);
         lastRetryTime = millis();
 
         init();
 
         if (retryCount >= MAX_RETRIES_WITHIN_5_MINUTES) {
-            Serial.println("Switched to hourly MQTT connect retry");
+            logger.println("Switched to hourly MQTT connect retry");
             retryIntervall = RETRY_INTERVALL;
             retryCount = 0;
         }
@@ -559,6 +640,26 @@ false if the MQTT client is not connected to the broker.
 
 bool Mqtt::isConnected() { return mqttClient.connected(); }
 
+const char *Mqtt::status() {
+    if (!G.mqtt.state || G.mqtt.serverAdress[0] == '\0') {
+        return "not-configured";
+    }
+    if (isConnected()) {
+        return "connected";
+    }
+    return mqttFailure;
+}
+
+void Mqtt::notifyStatus() {
+    static const char *lastStatus = nullptr;
+    const char *current = status();
+    if (current == lastStatus) {
+        return;
+    }
+    lastStatus = current;
+    broadcastToWeb("mqtt-status", "status", current);
+}
+
 //------------------------------------------------------------------------------
 
 /* Description:
@@ -585,11 +686,22 @@ void Mqtt::loop() {
     }
     mqttClient.loop();
 
+    if (discoveryMigrationPending && isConnected() &&
+        millis() - discoveryMigrationStartedAt >=
+            DISCOVERY_MIGRATION_DELAY_MS) {
+        discoveryMigrationPending = false;
+        publishDiscoveryConfigs();
+        clearRetiredDiscovery();
+        discoveryMigrated = true;
+    }
+
     // Regular status update
     if (millis() - lastStateUpdate >= STATE_UPDATE_INTERVAL) {
         sendState();
         lastStateUpdate = millis();
     }
+
+    notifyStatus();
 }
 
 //------------------------------------------------------------------------------
@@ -621,27 +733,44 @@ static void applyTransitionSelect(const char *id, const char *msg,
         field = value;
         G.progInit = true;
         eeprom::write();
+        webStateChanged = true;
     } else {
-        Serial.print("MQTT: Unknown option for ");
-        Serial.print(id);
-        Serial.print(": ");
-        Serial.println(msg);
+        logger.print("MQTT: Unknown option for ");
+        logger.print(id);
+        logger.print(": ");
+        logger.println(msg);
     }
-    mqttClient.publish(
-        (std::string(G.mqtt.topic) + "/" + id + "/state").c_str(),
-        labelForValue(table, count, field, table[0].label), true);
+    mqttClient.publish((topic(id) + "/state").c_str(),
+                       labelForValue(table, count, field, table[0].label),
+                       true);
 }
 
-void Mqtt::callback(char *topic, byte *payload, unsigned int length) {
+static void applySymbolSelect(const char *msg) {
+    uint8_t symbol;
+    if (valueForLabel(SYMBOLS, LABELED_VALUE_COUNT(SYMBOLS), msg, symbol)) {
+        G.bitmapSymbol = static_cast<BitmapSymbol>(symbol);
+        G.prog = COMMAND_MODE_SYMBOL;
+        G.progInit = true;
+        parametersChanged = true;
+        webStateChanged = true;
+    } else {
+        logger.print("MQTT: Unknown symbol: ");
+        logger.println(msg);
+    }
+    if (mqttInstance) {
+        mqttInstance->sendState();
+    }
+}
+
+void Mqtt::callback(char *receivedTopic, byte *payload, unsigned int length) {
     // Determine message type before parsing; not every topic uses JSON.
-    String topicStr = String(topic);
-    String baseTopic = String(G.mqtt.topic);
+    String topicStr = String(receivedTopic);
 
     // Copy into a fixed buffer so hostile or malformed MQTT payloads cannot
     // allocate arbitrarily large stack frames.
     if (length >= MQTT_MAX_PAYLOAD_LENGTH) {
-        Serial.print("MQTT: Ignoring oversized payload on topic ");
-        Serial.println(topicStr);
+        logger.print("MQTT: Ignoring oversized payload on topic ");
+        logger.println(topicStr);
         return;
     }
 
@@ -653,7 +782,7 @@ void Mqtt::callback(char *topic, byte *payload, unsigned int length) {
     // device repopulates after an HA restart, even if retained config was lost.
     if (topicStr == HOMEASSISTANT_STATUS_TOPIC) {
         if (strcmp(msg, "online") == 0 && mqttInstance) {
-            Serial.println("MQTT: Home Assistant online, re-announcing");
+            logger.println("MQTT: Home Assistant online, re-announcing");
             mqttInstance->sendDiscovery();
             mqttInstance->sendState();
         }
@@ -661,19 +790,19 @@ void Mqtt::callback(char *topic, byte *payload, unsigned int length) {
     }
 
     // MQTT switch commands are plain ON/OFF payloads, not JSON.
-    if (topicStr == baseTopic + "/auto_brightness/set") {
+    if (topicStr == topic("auto_brightness/set")) {
         bool autoBrightnessChanged = false;
         if (strcmp(msg, "ON") == 0) {
             G.autoBrightEnabled = 1;
-            Serial.println("MQTT: Auto Brightness ON");
+            logger.println("MQTT: Auto Brightness ON");
             autoBrightnessChanged = true;
         } else if (strcmp(msg, "OFF") == 0) {
             G.autoBrightEnabled = 0;
-            Serial.println("MQTT: Auto Brightness OFF");
+            logger.println("MQTT: Auto Brightness OFF");
             autoBrightnessChanged = true;
         } else {
-            Serial.print("MQTT: Unknown command: ");
-            Serial.println(msg);
+            logger.print("MQTT: Unknown command: ");
+            logger.println(msg);
         }
 
         if (autoBrightnessChanged) {
@@ -681,76 +810,63 @@ void Mqtt::callback(char *topic, byte *payload, unsigned int length) {
         }
 
         // Always echo the current retained state, even for invalid commands.
-        mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/auto_brightness/state").c_str(),
-            G.autoBrightEnabled ? "ON" : "OFF", true);
+        mqttClient.publish(topic("auto_brightness/state").c_str(),
+                           G.autoBrightEnabled ? "ON" : "OFF", true);
 
-        // Send update to web interface
-        StaticJsonDocument<200> webDoc;
-        webDoc["command"] = "autobright";
-        webDoc["value"] = G.autoBrightEnabled;
-        char buffer[200];
-        serializeJson(webDoc, buffer);
-        webSocket.broadcastTXT(buffer, strlen(buffer));
+        broadcastToWeb("autobright", "value", G.autoBrightEnabled);
         return;
     }
 
     // Transition selects/number/switch are plain payloads, not JSON. Each
     // applies the setting, persists it, re-inits so it takes effect, and echoes
     // the resulting state back to Home Assistant.
-    if (topicStr == baseTopic + "/transition_type/set") {
+    if (topicStr == topic("transition_type/set")) {
         applyTransitionSelect("transition_type", msg, TRANSITION_TYPES,
                               LABELED_VALUE_COUNT(TRANSITION_TYPES),
                               G.transitionType);
         return;
     }
-    if (topicStr == baseTopic + "/transition_colorize/set") {
+    if (topicStr == topic("transition_colorize/set")) {
         applyTransitionSelect("transition_colorize", msg, TRANSITION_COLORIZE,
                               LABELED_VALUE_COUNT(TRANSITION_COLORIZE),
-                              G.transitionColorize);
+                              G.colorize);
         return;
     }
-    if (topicStr == baseTopic + "/transition_duration/set") {
+    if (topicStr == topic("transition_duration/set")) {
         applyTransitionSelect("transition_duration", msg, TRANSITION_DURATION,
                               LABELED_VALUE_COUNT(TRANSITION_DURATION),
                               G.transitionDuration);
         return;
     }
-    if (topicStr == baseTopic + "/transition_speed/set") {
-        int speed = atoi(msg);
-        if (speed >= 0 && speed <= 10) {
-            G.transitionSpeed = speed;
-            G.progInit = true;
-            eeprom::write();
-        }
-        mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/transition_speed/state").c_str(),
-            String(G.transitionSpeed).c_str(), true);
+    if (topicStr == topic("symbol/set")) {
+        applySymbolSelect(msg);
         return;
     }
-
     // Remaining command topics use JSON payloads.
     StaticJsonDocument<512> doc;
     DeserializationError error = deserializeJson(doc, msg);
     if (error) {
-        Serial.print(F("deserializeJson() failed: "));
-        Serial.println(error.c_str());
+        logger.print(F("deserializeJson() failed: "));
+        logger.println(error.c_str());
         return;
     }
 
     // Process remaining messages
-    if (topicStr == baseTopic + "/cmd") {
-        processState(doc);
-        processEffect(doc);
+    if (topicStr == topic("cmd")) {
+        bool stateChanged = processState(doc);
+        stateChanged |= processEffect(doc);
         processScrollingText(doc);
-        processColor(doc);
-        processBrightness(doc);
-    } else if (topicStr == baseTopic + "/scrolltext/set") {
+        stateChanged |= processColor(doc);
+        stateChanged |= processBrightness(doc);
+        if (stateChanged && mqttInstance) {
+            mqttInstance->sendState();
+        }
+    } else if (topicStr == topic("scrolltext/set")) {
         processScrollingText(doc);
-    } else if (topicStr == baseTopic + "/effect_speed/set") {
+    } else if (topicStr == topic("effect_speed/set")) {
         // Process direct string value
         int speed = atoi(msg);
-        if (speed >= 1 && speed <= 10) {
+        if (speed >= EFFECT_SPEED_MIN && speed <= EFFECT_SPEED_MAX) {
             G.effectSpeed = speed;
 
             // Effect speed is a user setting, so persist accepted values.
@@ -763,17 +879,10 @@ void Mqtt::callback(char *topic, byte *payload, unsigned int length) {
             }
 
             // Send new state to Home Assistant
-            mqttClient.publish(
-                (std::string(G.mqtt.topic) + "/effect_speed/state").c_str(),
-                String(G.effectSpeed).c_str(), true);
+            mqttClient.publish(topic("effect_speed/state").c_str(),
+                               String(G.effectSpeed).c_str(), true);
 
-            // Send update to web interface
-            StaticJsonDocument<200> webDoc;
-            webDoc["command"] = "speed";
-            webDoc["value"] = G.effectSpeed;
-            char buffer[200];
-            serializeJson(webDoc, buffer);
-            webSocket.broadcastTXT(buffer, strlen(buffer));
+            webStateChanged = true;
         }
     }
 }
@@ -817,37 +926,14 @@ void Mqtt::sendState() {
         color["h"] = round(G.color[Foreground].H * 360); // Hue 0-360
         color["s"] = round(G.color[Foreground].S * 100); // Saturation 0-100
 
-        switch (G.prog) {
-        case COMMAND_MODE_WORD_CLOCK:
-            doc["effect"] = "Wordclock";
-            break;
-        case COMMAND_MODE_SECONDS:
-            doc["effect"] = "Seconds";
-            break;
-        case COMMAND_MODE_DIGITAL_CLOCK:
-            doc["effect"] = "Digitalclock";
-            break;
-        case COMMAND_MODE_SCROLLINGTEXT:
-            doc["effect"] = "Scrollingtext";
-            break;
-        case COMMAND_MODE_RAINBOWCYCLE:
-            doc["effect"] = "Rainbowcycle";
-            break;
-        case COMMAND_MODE_RAINBOW:
-            doc["effect"] = "Rainbow";
-            break;
-        case COMMAND_MODE_COLOR:
-            doc["effect"] = "Color";
-            break;
-        case COMMAND_MODE_SYMBOL:
-            doc["effect"] = "Symbol";
-            break;
+        const char *effect = modeName(G.prog);
+        if (effect) {
+            doc["effect"] = effect;
         }
 
         char buffer[200];
         serializeJson(doc, buffer);
-        mqttClient.publish((std::string(G.mqtt.topic) + "/status").c_str(),
-                           buffer, true);
+        mqttClient.publish(topic("status").c_str(), buffer, true);
     }
 
     // Send diagnostic values
@@ -862,15 +948,13 @@ void Mqtt::sendState() {
         doc["uptime"] = millis() / 1000;       // Seconds since boot
         char buffer[320];
         serializeJson(doc, buffer);
-        mqttClient.publish((std::string(G.mqtt.topic) + "/diagnostics").c_str(),
-                           buffer, true);
+        mqttClient.publish(topic("diagnostics").c_str(), buffer, true);
     }
 
     // Effect speed status - Always update current value
     {
-        mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/effect_speed/state").c_str(),
-            String(G.effectSpeed).c_str(), true);
+        mqttClient.publish(topic("effect_speed/state").c_str(),
+                           String(G.effectSpeed).c_str(), true);
     }
 
     // Scrolling text status
@@ -879,46 +963,46 @@ void Mqtt::sendState() {
         doc["scrolling_text"] = G.scrollingText;
         char buffer[200];
         serializeJson(doc, buffer);
-        mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/scrolltext/state").c_str(), buffer,
-            true);
+        mqttClient.publish(topic("scrolltext/state").c_str(), buffer, true);
     }
 
     // Auto brightness status
     {
-        mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/auto_brightness/state").c_str(),
-            G.autoBrightEnabled ? "ON" : "OFF", true);
+        mqttClient.publish(topic("auto_brightness/state").c_str(),
+                           G.autoBrightEnabled ? "ON" : "OFF", true);
+    }
+
+    {
+        mqttClient.publish(topic("symbol/state").c_str(),
+                           labelForValue(SYMBOLS, LABELED_VALUE_COUNT(SYMBOLS),
+                                         G.bitmapSymbol, SYMBOLS[0].label),
+                           true);
     }
 
     // Transition settings status (selects echo their labels)
     {
+        mqttClient.publish(topic("transition_type/state").c_str(),
+                           labelForValue(TRANSITION_TYPES,
+                                         LABELED_VALUE_COUNT(TRANSITION_TYPES),
+                                         G.transitionType,
+                                         TRANSITION_TYPES[0].label),
+                           true);
         mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/transition_type/state").c_str(),
-            labelForValue(TRANSITION_TYPES,
-                          LABELED_VALUE_COUNT(TRANSITION_TYPES),
-                          G.transitionType, TRANSITION_TYPES[0].label),
-            true);
-        mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/transition_colorize/state").c_str(),
+            topic("transition_colorize/state").c_str(),
             labelForValue(TRANSITION_COLORIZE,
-                          LABELED_VALUE_COUNT(TRANSITION_COLORIZE),
-                          G.transitionColorize, TRANSITION_COLORIZE[0].label),
+                          LABELED_VALUE_COUNT(TRANSITION_COLORIZE), G.colorize,
+                          TRANSITION_COLORIZE[0].label),
             true);
         mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/transition_duration/state").c_str(),
+            topic("transition_duration/state").c_str(),
             labelForValue(TRANSITION_DURATION,
                           LABELED_VALUE_COUNT(TRANSITION_DURATION),
                           G.transitionDuration, TRANSITION_DURATION[1].label),
             true);
-        mqttClient.publish(
-            (std::string(G.mqtt.topic) + "/transition_speed/state").c_str(),
-            String(G.transitionSpeed).c_str(), true);
     }
 
     // Update online status
-    mqttClient.publish((std::string(G.mqtt.topic) + "/availability").c_str(),
-                       "online", true);
+    mqttClient.publish(topic("availability").c_str(), "online", true);
 }
 
 //------------------------------------------------------------------------------
@@ -939,189 +1023,134 @@ None
 */
 
 void Mqtt::sendDiscovery() {
+    if (discoveryMigrated) {
+        publishDiscoveryConfigs();
+        return;
+    }
+    mqttClient.publish(discoveryTopic("device", macDiscoveryNode()).c_str(),
+                       "{\"migrate_discovery\":true}");
+    discoveryMigrationPending = true;
+    discoveryMigrationStartedAt = millis();
+}
+
+void Mqtt::publishDiscoveryConfigs() {
     // The MAC is the stable device identifier and the base for every entity's
     // unique_id, so renaming the MQTT base topic never orphans the device. The
     // colon-free variant is used in the discovery topic path.
     String unique_id = WiFi.macAddress();
-    String discoveryNode = unique_id;
-    discoveryNode.replace(":", "");
+    String discoveryNode = macDiscoveryNode();
 
-    // Clear retained per-entity configs published by older firmware so the move
-    // to a single device-based bundle leaves no duplicate entities behind.
-    mqttClient.publish((String(HOMEASSISTANT_DISCOVERY_TOPIC) + "/light/" +
-                        String(G.mqtt.topic) + "/light/config")
-                           .c_str(),
-                       "", true);
-    clearLegacyDiscovery("light", discoveryNode);
-    clearLegacyDiscovery("text", discoveryNode + "_scrolltext");
-    clearLegacyDiscovery("number", discoveryNode + "_effect_speed");
-    clearLegacyDiscovery("sensor", discoveryNode + "_lux");
-    clearLegacyDiscovery("sensor", discoveryNode + "_led_gain");
-    clearLegacyDiscovery("sensor", discoveryNode + "_adc_value");
-    clearLegacyDiscovery("sensor", discoveryNode + "_adc_raw");
-    clearLegacyDiscovery("switch", discoveryNode + "_auto_brightness");
-
-    // Single device-based discovery bundle (Home Assistant 2024.11+). Built on
-    // the heap and streamed to the broker so the payload needs no large stack
-    // buffer. Availability, the device block, and the origin block are declared
-    // once at the root and inherited by every component. Full topics are used
-    // rather than the "~" shorthand: "~" is not one of Home Assistant's shared
-    // root options, so it is not expanded for components in a device bundle.
     String base = String(G.mqtt.topic);
-    DynamicJsonDocument doc(8192);
-
-    doc["avty_t"] = base + "/availability";
-    doc["pl_avail"] = "online";
-    doc["pl_not_avail"] = "offline";
-
-    JsonObject device = doc.createNestedObject("dev");
-    device.createNestedArray("ids").add(unique_id);
-    JsonArray macConnection =
-        device.createNestedArray("cns").createNestedArray();
-    macConnection.add("mac");
-    macConnection.add(unique_id);
-    device["name"] = String(G.mqtt.clientId);
-    device["sw"] = VERSION;
-    device["mdl"] = "Word Clock";
-    device["mf"] = "ESPWortuhr";
-    device["cu"] = "http://" + WiFi.localIP().toString();
-
-    JsonObject origin = doc.createNestedObject("o");
-    origin["name"] = "ESPWortuhr";
-    origin["sw"] = VERSION;
-    origin["url"] = "https://github.com/ESPWortuhr/Wortuhr";
-
-    JsonObject cmps = doc.createNestedObject("cmps");
+    DynamicJsonDocument doc(3072);
 
     // Light: the device's primary entity. name=null makes it inherit the device
     // name instead of repeating it (Home Assistant has_entity_name convention).
-    {
-        JsonObject light = cmps.createNestedObject("light");
-        light["p"] = "light";
-        light["uniq_id"] = unique_id;
-        light["name"] = (const char *)nullptr;
-        light["schema"] = "json";
-        light["stat_t"] = base + "/status";
-        light["cmd_t"] = base + "/cmd";
-        light["brightness"] = true;
-        light["bri_scl"] = 255;
-        light.createNestedArray("sup_clrm").add("hs");
-        light["optimistic"] = false;
-        light["effect"] = true;
-        JsonArray effectList = light.createNestedArray("fx_list");
-        effectList.add("Wordclock");
-        effectList.add("Seconds");
-        effectList.add("Digitalclock");
-        effectList.add("Scrollingtext");
-        effectList.add("Rainbowcycle");
-        effectList.add("Rainbow");
-        effectList.add("Color");
-        effectList.add("Symbol");
+    beginDiscovery(doc, unique_id);
+    doc["uniq_id"] = unique_id;
+    doc["name"] = (const char *)nullptr;
+    doc["schema"] = "json";
+    doc["stat_t"] = base + "/status";
+    doc["cmd_t"] = base + "/cmd";
+    doc["brightness"] = true;
+    doc["bri_scl"] = 255;
+    doc.createNestedArray("sup_clrm").add("hs");
+    doc["optimistic"] = false;
+    doc["effect"] = true;
+    JsonArray effectList = doc.createNestedArray("fx_list");
+    for (const ModeEntry &mode : modeTable()) {
+        effectList.add(mode.name);
     }
+    publishJsonStream(discoveryTopic("light", discoveryNode), doc);
 
     // Text entity for the scrolling text mode.
-    {
-        JsonObject text = cmps.createNestedObject("scrolltext");
-        text["p"] = "text";
-        text["uniq_id"] = unique_id + "_scrolltext";
-        text["name"] = "Scrolling Text";
-        text["ic"] = "mdi:text";
-        text["stat_t"] = base + "/scrolltext/state";
-        text["cmd_t"] = base + "/scrolltext/set";
-        text["val_tpl"] = "{{ value_json.scrolling_text }}";
-        text["cmd_tpl"] = "{ \"scrolling_text\": \"{{ value }}\" }";
-        text["max"] = sizeof(G.scrollingText) - 1;
-    }
+    beginDiscovery(doc, unique_id);
+    doc["uniq_id"] = unique_id + "_scrolltext";
+    doc["name"] = "Scrolling Text";
+    doc["ic"] = "mdi:text";
+    doc["stat_t"] = base + "/scrolltext/state";
+    doc["cmd_t"] = base + "/scrolltext/set";
+    doc["val_tpl"] = "{{ value_json.scrolling_text }}";
+    doc["cmd_tpl"] = "{ \"scrolling_text\": {{ value | to_json }} }";
+    doc["max"] = sizeof(G.scrollingText) - 1;
+    publishJsonStream(discoveryTopic("text", discoveryNode + "_scrolltext"),
+                      doc);
 
     // Notify entity: pushes a message to the marquee. It targets the JSON
     // command topic with both the text and the Scrollingtext effect, so the
     // clock switches to scrolling-text mode and shows the message immediately.
-    {
-        JsonObject notify = cmps.createNestedObject("message");
-        notify["p"] = "notify";
-        notify["uniq_id"] = unique_id + "_message";
-        notify["name"] = "Message";
-        notify["ic"] = "mdi:message-text";
-        notify["cmd_t"] = base + "/cmd";
-        notify["cmd_tpl"] = "{\"scrolling_text\": \"{{ value }}\", \"effect\": "
-                            "\"Scrollingtext\"}";
-    }
-
-    // Number entity for animation/effect speed.
-    {
-        JsonObject number = cmps.createNestedObject("effect_speed");
-        number["p"] = "number";
-        number["uniq_id"] = unique_id + "_effect_speed";
-        number["name"] = "Effect Speed";
-        number["ic"] = "mdi:speedometer";
-        number["stat_t"] = base + "/effect_speed/state";
-        number["cmd_t"] = base + "/effect_speed/set";
-        number["min"] = 1;
-        number["max"] = 10;
-        number["step"] = 1;
-    }
-
-    // Switch entity for ambient-light based brightness control.
-    {
-        JsonObject autoBright = cmps.createNestedObject("auto_brightness");
-        autoBright["p"] = "switch";
-        autoBright["uniq_id"] = unique_id + "_auto_brightness";
-        autoBright["name"] = "Auto Brightness";
-        autoBright["ic"] = "mdi:brightness-auto";
-        autoBright["dev_cla"] = "switch";
-        autoBright["stat_t"] = base + "/auto_brightness/state";
-        autoBright["cmd_t"] = base + "/auto_brightness/set";
-        autoBright["pl_on"] = "ON";
-        autoBright["pl_off"] = "OFF";
-    }
-
-    // Transition settings.
-    addSelect(cmps, unique_id, "transition_type", "Transition Type",
-              "mdi:transition", TRANSITION_TYPES,
-              LABELED_VALUE_COUNT(TRANSITION_TYPES));
-    addSelect(cmps, unique_id, "transition_colorize", "Transition Colorize",
-              "mdi:palette", TRANSITION_COLORIZE,
-              LABELED_VALUE_COUNT(TRANSITION_COLORIZE));
-    addSelect(cmps, unique_id, "transition_duration", "Transition Duration",
-              "mdi:timer-outline", TRANSITION_DURATION,
-              LABELED_VALUE_COUNT(TRANSITION_DURATION));
-    {
-        JsonObject speed = cmps.createNestedObject("transition_speed");
-        speed["p"] = "number";
-        speed["uniq_id"] = unique_id + "_transition_speed";
-        speed["name"] = "Transition Speed";
-        speed["ic"] = "mdi:speedometer";
-        speed["ent_cat"] = "config";
-        speed["stat_t"] = base + "/transition_speed/state";
-        speed["cmd_t"] = base + "/transition_speed/set";
-        speed["min"] = 0;
-        speed["max"] = 10;
-        speed["step"] = 1;
-    }
-
-    // Diagnostic sensors, all read from the shared diagnostics topic.
-    addDiagSensor(cmps, unique_id, "lux", "Illuminance", "illuminance", "lx",
-                  "mdi:white-balance-sunny", "measurement",
-                  "{{ value_json.lux }}");
-    addDiagSensor(cmps, unique_id, "led_gain", "LED Gain", "power_factor", "%",
-                  "mdi:brightness-percent", "measurement",
-                  "{{ value_json.led_gain }}");
-    addDiagSensor(cmps, unique_id, "auto_brightness_source",
-                  "Auto Brightness Source", nullptr, nullptr,
-                  "mdi:lightbulb-auto", nullptr,
-                  "{{ value_json.auto_brightness_source }}");
-    addDiagSensor(cmps, unique_id, "rssi", "WiFi Signal", "signal_strength",
-                  "dBm", nullptr, "measurement", "{{ value_json.rssi }}");
-    addDiagSensor(cmps, unique_id, "ip", "IP Address", nullptr, nullptr,
-                  "mdi:ip-network", nullptr, "{{ value_json.ip }}");
-    addDiagSensor(cmps, unique_id, "uptime", "Uptime", "duration", "s", nullptr,
-                  "total_increasing", "{{ value_json.uptime }}");
-
-    publishJsonStream(String(HOMEASSISTANT_DISCOVERY_TOPIC) + "/device/" +
-                          discoveryNode + "/config",
+    beginDiscovery(doc, unique_id);
+    doc["uniq_id"] = unique_id + "_message";
+    doc["name"] = "Message";
+    doc["ic"] = "mdi:message-text";
+    doc["cmd_t"] = base + "/cmd";
+    doc["cmd_tpl"] = "{\"scrolling_text\": {{ value | to_json }}, \"effect\": "
+                     "\"Scrollingtext\"}";
+    publishJsonStream(discoveryTopic("notify", discoveryNode + "_message"),
                       doc);
 
+    // Number entity for animation/effect speed.
+    beginDiscovery(doc, unique_id);
+    doc["uniq_id"] = unique_id + "_effect_speed";
+    doc["name"] = "Effect Speed";
+    doc["ic"] = "mdi:speedometer";
+    doc["stat_t"] = base + "/effect_speed/state";
+    doc["cmd_t"] = base + "/effect_speed/set";
+    doc["min"] = 1;
+    doc["max"] = 10;
+    doc["step"] = 1;
+    publishJsonStream(discoveryTopic("number", discoveryNode + "_effect_speed"),
+                      doc);
+
+    // Switch entity for ambient-light based brightness control.
+    beginDiscovery(doc, unique_id);
+    doc["uniq_id"] = unique_id + "_auto_brightness";
+    doc["name"] = "Auto Brightness";
+    doc["ic"] = "mdi:brightness-auto";
+    doc["dev_cla"] = "switch";
+    doc["stat_t"] = base + "/auto_brightness/state";
+    doc["cmd_t"] = base + "/auto_brightness/set";
+    doc["pl_on"] = "ON";
+    doc["pl_off"] = "OFF";
+    publishJsonStream(
+        discoveryTopic("switch", discoveryNode + "_auto_brightness"), doc);
+
+    publishSelect(doc, unique_id, discoveryNode, "symbol", "Symbol",
+                  "mdi:emoticon-outline", SYMBOLS,
+                  LABELED_VALUE_COUNT(SYMBOLS));
+
+    // Transition settings.
+    publishSelect(doc, unique_id, discoveryNode, "transition_type",
+                  "Transition Type", "mdi:transition", TRANSITION_TYPES,
+                  LABELED_VALUE_COUNT(TRANSITION_TYPES));
+    publishSelect(doc, unique_id, discoveryNode, "transition_colorize",
+                  "Transition Colorize", "mdi:palette", TRANSITION_COLORIZE,
+                  LABELED_VALUE_COUNT(TRANSITION_COLORIZE));
+    publishSelect(doc, unique_id, discoveryNode, "transition_duration",
+                  "Transition Duration", "mdi:timer-outline",
+                  TRANSITION_DURATION,
+                  LABELED_VALUE_COUNT(TRANSITION_DURATION));
+
+    // Diagnostic sensors, all read from the shared diagnostics topic.
+    publishDiagSensor(doc, unique_id, discoveryNode, "lux", "Illuminance",
+                      "illuminance", "lx", "mdi:white-balance-sunny",
+                      "measurement", "{{ value_json.lux }}");
+    publishDiagSensor(doc, unique_id, discoveryNode, "led_gain", "LED Gain",
+                      "power_factor", "%", "mdi:brightness-percent",
+                      "measurement", "{{ value_json.led_gain }}");
+    publishDiagSensor(doc, unique_id, discoveryNode, "auto_brightness_source",
+                      "Auto Brightness Source", nullptr, nullptr,
+                      "mdi:lightbulb-auto", nullptr,
+                      "{{ value_json.auto_brightness_source }}");
+    publishDiagSensor(doc, unique_id, discoveryNode, "rssi", "WiFi Signal",
+                      "signal_strength", "dBm", nullptr, "measurement",
+                      "{{ value_json.rssi }}");
+    publishDiagSensor(doc, unique_id, discoveryNode, "ip", "IP Address",
+                      nullptr, nullptr, "mdi:ip-network", nullptr,
+                      "{{ value_json.ip }}");
+    publishDiagSensor(doc, unique_id, discoveryNode, "uptime", "Uptime",
+                      "duration", "s", nullptr, "total_increasing",
+                      "{{ value_json.uptime }}");
+
     // Make the device available now that its entities are announced.
-    mqttClient.publish((std::string(G.mqtt.topic) + "/availability").c_str(),
-                       "online", true);
+    mqttClient.publish(topic("availability").c_str(), "online", true);
 }

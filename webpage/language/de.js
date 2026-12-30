@@ -1,9 +1,8 @@
 let TRANSLATION_DE_DE = {
 	"title": "Wortuhr",
-
 	"menu": {
-		"aria-show-menu": "Menü anzeigen",
-		"aria-hide-menu": "Menü ausblenden",
+		"more": "Mehr",
+		"view": "Anzeige",
 		"language": {
 			"label": "Sprache",
 			"de": "🇩🇪 Deutsch",
@@ -15,31 +14,52 @@ let TRANSLATION_DE_DE = {
 			"ru": "🇷🇺 Russisch"
 		}
 	},
-
 	"connection-lost": {
 		"button": "Verbinden",
 		"text": "Die Verbindung zur Wortuhr wurde unterbrochen."
 	},
-
 	"reboot-recommended": {
 		"button": "Neu starten",
 		"text": "Ein Neustart wird empfohlen, um die geänderte Einstellung zu übernehmen."
 	},
-
+	"status": {
+		"online": "Verbunden",
+		"offline": "Getrennt"
+	},
 	"colors": {
 		"h1": "Farben",
-		"with-background": "Mit Hintergrundfarbe"
+		"hint": "Änderungen werden sofort an die Uhr gesendet.",
+		"target": "Was einfärben?",
+		"wheel": "Farbrad",
+		"temperature": "Farbtemperatur",
+		"brightness": "Helligkeit",
+		"favorites": "Favoriten",
+		"off": "Ausschalten"
 	},
-
 	"functions": {
 		"h1": "Funktionen",
 		"color": {
 			"foreground": "Vordergrund",
 			"background": "Hintergrund",
-			"frame": "Rahmen"
+			"frame": "Rahmen",
+			"primary": "Primärfarbe",
+			"secondary": "Sekundärfarbe",
+			"mode": {
+				"label": "Farbmodus",
+				"monochrome": "Monochrom",
+				"polychrome": "Polychrom",
+				"word_random": "Wortweise zufällig"
+			}
 		},
 		"mode": {
 			"h2": "Modus",
+			"category": {
+				"label": "Kategorie",
+				"clock": "Uhr & Text",
+				"color": "Farben",
+				"nature": "Natur",
+				"action": "Action"
+			},
 			"wordclock": "Wortuhr",
 			"color": "Farbe",
 			"seconds": "Sekunden",
@@ -47,6 +67,22 @@ let TRANSLATION_DE_DE = {
 			"scrollingtext": "Laufschrift",
 			"rainbow": "Regenbogen",
 			"color-change": "Farbwechsel",
+			"fire": "Feuer",
+			"plasma": "Plasma",
+			"starfield": "Sternenhimmel",
+			"aurora": "Polarlicht",
+			"matrix": "Matrix",
+			"firework": "Feuerwerk",
+			"snake": "Snake",
+			"candle": "Kerze",
+			"radar": "Radar",
+			"spiral": "Spirale",
+			"water-drops": "Wassertropfen",
+			"ocean": "Meereswellen",
+			"lava-lamp": "Lavalampe",
+			"thunderstorm": "Gewitter",
+			"knight-rider": "Knight Rider",
+			"ecg": "EKG",
 			"symbol": "Symbol"
 		},
 		"birthdays": {
@@ -87,23 +123,14 @@ let TRANSLATION_DE_DE = {
 				"balls": "Bälle",
 				"firework": "Feuerwerk",
 				"snake": "Schlange",
-				"colored": "Bunt",
-				"random": "Zufällig"
+				"random": "Zufällig",
+				"rotation": "Der Reihe nach"
 			},
 			"duration": {
 				"label": "Dauer",
 				"short": "kurz",
 				"medium": "mittel",
 				"long": "lang"
-			},
-			"color": {
-				"label": "Farbübergang",
-				"off": "Aus",
-				"words": "Bunte Wörter",
-				"letters": "Bunte Buchstaben"
-			},
-			"speed": {
-				"label": "Geschwindigkeit"
 			},
 			"demo": {
 				"label": "Demo"
@@ -115,8 +142,8 @@ let TRANSLATION_DE_DE = {
 			"scrollingtext": "Lauftext",
 			"save": "Speichern",
 			"speed": "Geschwindigkeit ",
-			"leds": "Anzahl LEDs ",
-			"position": "Position "
+			"fire-cooling": "Abkühlung ",
+			"fire-sparking": "Funkenflug "
 		}
 	},
 
@@ -128,10 +155,8 @@ let TRANSLATION_DE_DE = {
 			"variant": "Wahl der Uhrvariante",
 			"de-10-11": "🇩🇪 10 × 11",
 			"de-10-11-alt": "🇩🇪 10 × 11 Alternativ",
-			"de-10-11-alt-frame": "🇩🇪 10 × 11 Alternativer Rahmen",
 			"de-10-11-clock": "🇩🇪 10 × 11 Uhr",
 			"de-10-11-nero": "🇩🇪 10 × 11 Nero",
-			"de-10-11-nero-frame": "🇩🇪 10 × 11 Nero Rahmen",
 			"de-10-11-mrrioes": "🇩🇪 10 × 11 mrrioes",
 			"de-10-11-bayerisch": "🇩🇪 10 × 11 Bayerisch",
 			"de-10-11-schwaebisch": "🇩🇪 10 × 11 Schwäbisch",
@@ -140,7 +165,7 @@ let TRANSLATION_DE_DE = {
 			"de-11-11-v2": "🇩🇪 11 × 11 Version 2",
 			"de-11-11-v3": "🇩🇪 11 × 11 (panbachi)",
 			"de-13-13": "🇩🇪 13 × 13",
-			"de-22-11-weather": "🇩🇪 10 × 11 Wetter",
+			"de-22-11-weather": "🇩🇪 22 × 11 Wetter",
 			"de-12-12-ost": "🇩🇪 12 × 12 OST",
 			"de-16-8": "🇩🇪 16 × 8",
 			"de-16-18": "🇩🇪 16 × 18",
@@ -178,7 +203,7 @@ let TRANSLATION_DE_DE = {
 		},
 		"language": {
 			"h2": "Sprache",
-			"hide-it-is": "„'Es ist' Anzeige“",
+			"hide-it-is": "„Es ist“-Anzeige",
 			"it-is-off": "Aus",
 			"it-is-hourly": "Stündlich",
 			"it-is-half-hourly": "Halbstündlich",
@@ -206,11 +231,11 @@ let TRANSLATION_DE_DE = {
 			"off": "Aus",
 			"normal-4-leds": "Normal (4 LEDs)",
 			"normal-7-leds": "Normal (7 LEDs)",
-			"edges": "Ecken",
 			"in-words": "In Worten"
 		},
 		"seconds": {
 			"h2": "Sekunden",
+			"led-count": "Anzahl LED's im Sekundenrahmen (0 = deaktiviert)",
 			"in-border": "Sekundenanzeige im Rahmen",
 			"off": "Aus",
 			"point": "Punkt",
@@ -232,7 +257,9 @@ let TRANSLATION_DE_DE = {
 		"status": {
 			"h2": "Status",
 			"label": "Verbindungsstatus",
-			"connect": "Verbinden"
+			"connect": "Verbinden",
+			"disconnect": "Trennen",
+			"connecting": "Verbinden ..."
 		},
 		"led-type": {
 			"h2": "LED-Typ",
@@ -331,6 +358,11 @@ let TRANSLATION_DE_DE = {
 			"label": "Hostname",
 			"save": "Einstellung speichern"
 		},
+		"telnet": {
+			"h2": "Telnet-Protokoll",
+			"help": "Zeigt die Diagnoseausgabe der Uhr auf Port 23. Ohne Passwort und unverschlüsselt: Jeder im selben Netzwerk kann mitlesen. Nur zur Fehlersuche einschalten.",
+			"label": "Telnet einschalten"
+		},
 		"weather": {
 			"h2": "Wetter",
 			"api-key": "OpenWeatherMap API-Schlüssel",
@@ -367,7 +399,17 @@ let TRANSLATION_DE_DE = {
 			"client-id": "Client-ID",
 			"topic": "Topic",
 			"save": "Einstellungen Speichern",
-			"discovery": "Sende HA Discovery"
+			"discovery": "Sende HA Discovery",
+			"status": "Status",
+			"status-not-configured": "Nicht konfiguriert",
+			"status-connected": "Verbunden",
+			"status-disconnected": "Nicht verbunden",
+			"status-server-not-found": "Server nicht gefunden",
+			"status-unreachable": "Server nicht erreichbar",
+			"status-bad-credentials": "Abgelehnt: falsche Zugangsdaten",
+			"status-unauthorized": "Abgelehnt: keine Berechtigung",
+			"status-bad-client-id": "Abgelehnt: ungültige Client-ID",
+			"status-refused": "Vom Server abgelehnt"
 		}
 	},
 	"about": {
@@ -375,7 +417,6 @@ let TRANSLATION_DE_DE = {
 		"text-general": "Die Software dieser Wortuhr basiert auf der Wortuhr von <a href='https://web.archive.org/web/20180422160812/http://www.ulrichradig.de/home/index.php/projekte/wort-uhr-neu'>Ulrich Radig (Stand 2019)</a> und wird nun <a href='https://github.com/ESPWortuhr/Wortuhr/graphs/contributors'>von der Community</a> weiterentwickelt auf <a href='https://github.com/ESPWortuhr/Wortuhr'>GitHub</a>.",
 		"text-update": "Ein Update der Software ist möglich, dazu bitte <a href='update' onmouseover='javascript:event.target.port=81'>auf die Update-Seite wechseln</a>.",
 		"text-license": "Dieses Projekt ist Open-Source-lizenziert unter der <span lang='en'>3-Clause BSD License</span>.",
-		"software": "Bibliotheken und Software",
 		"debug": "Debug-Ausgabe"
 	},
 	"footer": {

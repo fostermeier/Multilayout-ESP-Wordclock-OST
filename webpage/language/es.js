@@ -1,9 +1,8 @@
 let TRANSLATION_ES = {
 	"title": "Reloj de Palabras",
-
 	"menu": {
-		"aria-show-menu": "Muestrame el menu",
-		"aria-hide-menu": "Ocultar el menú",
+		"more": "Más",
+		"view": "Vista",
 		"language": {
 			"label": "Idioma",
 			"de": "🇩🇪 Alemán",
@@ -15,31 +14,52 @@ let TRANSLATION_ES = {
 			"ru": "🇷🇺 Ruso"
 		}
 	},
-
 	"connection-lost": {
 		"button": "Conectar",
 		"text": "Se perdió la conexión con el reloj."
 	},
-
 	"reboot-recommended": {
 		"button": "Reiniciar",
 		"text": "Se recomienda reiniciar para aplicar la configuración modificada."
 	},
-
+	"status": {
+		"online": "Conectado",
+		"offline": "Desconectado"
+	},
 	"colors": {
 		"h1": "Colores",
-		"with-background": "Con color de fondo"
+		"hint": "Los cambios se envían al reloj de inmediato.",
+		"target": "¿Qué colorear?",
+		"wheel": "Rueda de color",
+		"temperature": "Temperatura de color",
+		"brightness": "Brillo",
+		"favorites": "Favoritos",
+		"off": "Apagar"
 	},
-
 	"functions": {
 		"h1": "Características",
 		"color": {
 			"foreground": "Primer",
 			"background": "Fondo",
-			"frame": "Marco"
+			"frame": "Marco",
+			"primary": "Color primario",
+			"secondary": "Color secundario",
+			"mode": {
+				"label": "Modo de color",
+				"monochrome": "Monocromo",
+				"polychrome": "Policromo",
+				"word_random": "Aleatorio por palabra"
+			}
 		},
 		"mode": {
 			"h2": "Modo",
+			"category": {
+				"label": "Categoría",
+				"clock": "Reloj y texto",
+				"color": "Colores",
+				"nature": "Naturaleza",
+				"action": "Acción"
+			},
 			"wordclock": "Reloj de Palabras",
 			"color": "Color",
 			"seconds": "Segundos",
@@ -47,7 +67,46 @@ let TRANSLATION_ES = {
 			"scrollingtext": "Texto en Ejecución",
 			"rainbow": "Arcoíris",
 			"color-change": "Cambio de color",
+			"fire": "Fuego",
+			"plasma": "Plasma",
+			"starfield": "Cielo estrellado",
+			"aurora": "Aurora boreal",
+			"matrix": "Matrix",
+			"firework": "Fuegos artificiales",
+			"snake": "Snake",
+			"candle": "Vela",
+			"radar": "Radar",
+			"spiral": "Espiral",
+			"water-drops": "Gotas de agua",
+			"ocean": "Olas del mar",
+			"lava-lamp": "Lámpara de lava",
+			"thunderstorm": "Tormenta",
+			"knight-rider": "Knight Rider",
+			"ecg": "ECG",
 			"symbol": "Símbolo"
+		},
+		"birthdays": {
+			"h1": "Cumpleaños",
+			"help": "En los cumpleaños aparece una animación de fuegos artificiales cada 5 minutos.\n" +
+				"Los tipos de reloj compatibles muestran las palabras «Happy Birthday» en lugar de la hora durante la animación. Formato de fecha MM-DD\n",
+			"dates": {
+				"save": "Guardar",
+				"date0": {
+					"label": "Fecha 1:"
+				},
+				"date1": {
+					"label": "Fecha 2:"
+				},
+				"date2": {
+					"label": "Fecha 3:"
+				},
+				"date3": {
+					"label": "Fecha 4:"
+				},
+				"date4": {
+					"label": "Fecha 5:"
+				}
+			}
 		},
 		"transition": {
 			"h2": "Transición",
@@ -62,25 +121,16 @@ let TRANSLATION_ES = {
 				"laser": "Láser",
 				"matrix_rain": "Lluvia matricial",
 				"balls": "Bolas",
-				"fireworks": "Fuegos artificiales",
+				"firework": "Fuegos artificiales",
 				"snake": "Serpiente",
-				"colored": "Colorido",
-				"random": "Al azar"
+				"random": "Al azar",
+				"rotation": "En secuencia"
 			},
 			"duration": {
 				"label": "Período de Tiempo",
 				"short": "corto",
 				"medium": "medio",
 				"long": "largo"
-			},
-			"color": {
-				"label": "Transición en Colores",
-				"off": "Apagado",
-				"words": "Palabras Coloridas",
-				"letters": "Letras Coloridas"
-			},
-			"speed": {
-				"label": "Velocidad"
 			},
 			"demo": {
 				"label": "Demo"
@@ -92,8 +142,8 @@ let TRANSLATION_ES = {
 			"scrollingtext": "Texto en Ejecución",
 			"save": "Ahorrar",
 			"speed": "Velocidad ",
-			"leds": "Número de LEDs ",
-			"position": "Posición "
+			"fire-cooling": "Enfriamiento ",
+			"fire-sparking": "Chispas "
 		}
 	},
 
@@ -105,10 +155,8 @@ let TRANSLATION_ES = {
 			"variant": "Elección de variante de reloj",
 			"de-10-11": "🇩🇪 10 × 11",
 			"de-10-11-alt": "🇩🇪 10 × 11 Alternativ",
-			"de-10-11-alt-frame": "🇩🇪 10 × 11 Alternativer Rahmen",
 			"de-10-11-clock": "🇩🇪 10 × 11 Uhr",
 			"de-10-11-nero": "🇩🇪 10 × 11 Nero",
-			"de-10-11-nero-frame": "🇩🇪 10 × 11 Nero Rahmen",
 			"de-10-11-mrrioes": "🇩🇪 10 × 11 mrrioes",
 			"de-10-11-bayerisch": "🇩🇪 10 × 11 bávaro",
 			"de-10-11-schwaebisch": "🇩🇪 10 × 11 Estilo suabo",
@@ -117,7 +165,7 @@ let TRANSLATION_ES = {
 			"de-11-11-v2": "🇩🇪 11 × 11 Version 2",
 			"de-11-11-v3": "🇩🇪 11 × 11 (panbachi)",
 			"de-13-13": "🇩🇪 13 × 13",
-			"de-22-11-weather": "🇩🇪 10 × 11 Wetter",
+			"de-22-11-weather": "🇩🇪 22 × 11 Wetter",
 			"de-16-8": "🇩🇪 16 × 8",
 			"de-16-18": "🇩🇪 16 × 18",
 			"de-08-08": "🇩🇪 8 × 8",
@@ -142,6 +190,9 @@ let TRANSLATION_ES = {
 			"invert-min-dir": "Invertir la dirección de conteo de minutos",
 			"mirror-vertically": "Voltear el reloj verticalmente",
 			"mirror-horizontally": "Voltear el reloj horizontalmente",
+			"extra-led-per-row": "Añadir un LED extra por fila",
+			"flip-horz-vert": "Girar el diseño horizontal y verticalmente",
+			"meander-rows": "Filas dispuestas en meandro",
 			"buildtype": "Tipo de Diseño",
 			"normal": "Cada LED corresponde a una letra",
 			"doubleResM1": "Cada segundo LED corresponde a una letra",
@@ -151,7 +202,7 @@ let TRANSLATION_ES = {
 		},
 		"language": {
 			"h2": "Idioma",
-			"hide-it-is": "Mostrar 'Son Las'“",
+			"hide-it-is": "Mostrar «Son las»",
 			"it-is-off": "Apagado",
 			"it-is-hourly": "Por hora",
 			"it-is-half-hourly": "Media hora",
@@ -162,11 +213,14 @@ let TRANSLATION_ES = {
 			"quarter-nine": "un cuarto de diez",
 			"at-nine-twenty": "Son las 9:20 ...",
 			"twenty-past-nine": "nueve y veinte",
+			"ten-before-half-past-ten": "diez para las nueve y media",
 			"at-nine-fourty": "Son las 9:40 ...",
 			"twenty-before-ten": "de veinte a diez",
+			"ten-after-half-past-ten": "diez después de las nueve y media",
 			"at-nine-fourtyfive-german": "Son las 9:45 ...",
 			"quarter-to-ten": "un cuarto para las diez",
 			"three-quarter-ten": "las diez menos cuarto",
+			"at-nine-fourtyfive-english": "Son las 9:45 ...",
 			"quarter-to-ten-english": "Quarter to ten",
 			"a-quarter-to-ten-english": "A quarter to ten"
 		},
@@ -176,11 +230,11 @@ let TRANSLATION_ES = {
 			"off": "Apagado",
 			"normal-4-leds": "Normal (4 LEDs)",
 			"normal-7-leds": "Normal (7 LEDs)",
-			"edges": "Esquinas",
 			"in-words": "En palabras"
 		},
 		"seconds": {
 			"h2": "Segundos",
+			"led-count": "Número de LED's en el marco de segundos (0 = desactivado)",
 			"in-border": "Los segundos se muestran en el marco.",
 			"off": "Apagado",
 			"point": "Punto",
@@ -202,7 +256,9 @@ let TRANSLATION_ES = {
 		"status": {
 			"h2": "Estado",
 			"label": "Estado de Conexión",
-			"connect": "Conectar"
+			"connect": "Conectar",
+			"disconnect": "Desconectar",
+			"connecting": "Conectando ..."
 		},
 		"led-type": {
 			"h2": "Tipo de LED",
@@ -301,6 +357,11 @@ let TRANSLATION_ES = {
 			"label": "Hostname",
 			"save": "Guardar ajustes"
 		},
+		"telnet": {
+			"h2": "Registro Telnet",
+			"help": "Muestra los mensajes de diagnóstico del reloj en el puerto 23. Sin contraseña ni cifrado: cualquiera en la misma red puede leerlos. Actívelo solo para buscar errores.",
+			"label": "Activar Telnet"
+		},
 		"weather": {
 			"h2": "Clima",
 			"api-key": "OpenWeatherMap API-Schlüssel",
@@ -337,7 +398,17 @@ let TRANSLATION_ES = {
 			"client-id": "Client-ID",
 			"topic": "Tema",
 			"save": "Guardar ajustes",
-			"discovery": "Send HA Discovery"
+			"discovery": "Send HA Discovery",
+			"status": "Estado",
+			"status-not-configured": "No configurado",
+			"status-connected": "Conectado",
+			"status-disconnected": "No conectado",
+			"status-server-not-found": "Servidor no encontrado",
+			"status-unreachable": "Servidor no accesible",
+			"status-bad-credentials": "Rechazado: credenciales incorrectas",
+			"status-unauthorized": "Rechazado: sin autorización",
+			"status-bad-client-id": "Rechazado: ID de cliente no válido",
+			"status-refused": "Rechazado por el servidor"
 		}
 	},
 
@@ -346,7 +417,6 @@ let TRANSLATION_ES = {
 		"text-general": "El software de este reloj se basa en el reloj de <a href='https://web.archive.org/web/20180422160812/http://www.ulrichradig.de/home/index.php/projekte/wort-uhr-neu'>Ulrich Radig (Stand 2019)</a> y lo haré ahora <a href='https://github.com/ESPWortuhr/Wortuhr/graphs/contributors'>de la comunidad</a> desarrollado adicionalmente <a href='https://github.com/ESPWortuhr/Wortuhr'>GitHub</a>.",
 		"text-update": "Es posible realizar una actualización del software, hágalo. <a href='update' onmouseover='javascript:event.target.port=81'>Ir a la página de actualización</a>.",
 		"text-license": "Este proyecto es de código abierto con licencia bajo el <span lang='en'>3-Clause BSD License</span>.",
-		"software": "Bibliotecas y software",
 		"debug": "Salida de Debug"
 	},
 	"footer": {
